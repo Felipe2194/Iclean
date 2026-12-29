@@ -1,0 +1,16 @@
+/// Mira por dentro la relectura, que es lo que impide dar por buena una copia dañada.
+namespace iclean.copia
+
+test "una copia danada en el camino no pasa la relectura" {
+    provide { std.sys.MemFs } {
+        let c = iclean.plan.Copia { desde: iclean.plan.Pieza { lugar: 0, clave: "/a", nombre: "a", tamano: 5, mtime: 0, huella: .None, cerca: true }, nombre: "a" }
+        let x = Escrita { copia: c, ruta: "/d/a", huella: std.enc.hex_32(std.hash.blake3(std.bytes.of_str("arena").view_of())) }
+        std.sys.Fs.make_dir_all("/d")?
+        std.sys.Fs.write("/d/a.iclean-parte", std.bytes.of_str("arena"))?
+        assert releer([x.clone()])[0]
+        std.sys.Fs.write("/d/a.iclean-parte", std.bytes.of_str("arenA"))?
+        assert !releer([x.clone()])[0]
+        std.sys.Fs.remove("/d/a.iclean-parte")?
+        assert !releer([x])[0]
+    }
+}

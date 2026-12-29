@@ -4,15 +4,17 @@ namespace iclean.copia
 
 /// Cómo termina el nombre de una copia a medias. Si algo se corta, se reconoce y se rehace.
 priv const PARTE: str = ".iclean-parte"
-priv const TROZO: u64 = 1_048_576
+/// De a cuánto se lee y se escribe un archivo grande. Con origen y destino en el mismo disco, un
+/// bloque grande evita que el brazo vaya y venga todo el tiempo.
+priv const TROZO: u64 = 67_108_864
+/// Hasta qué tamaño un archivo viaja en tanda, y cuánto junta una tanda en memoria.
+priv const CHICO: u64 = 8_388_608
+priv const LOTE: u64 = 67_108_864
 /// Cada cuántas copias se guarda el índice, para no perder lo hecho si se corta.
 priv const CADA: u64 = 200
 
 /// Dos lugares que se contienen uno al otro: se copiaría la copia.
 pub struct Encimadas { pub origen: str, pub destino: str }
-
-/// La copia releída no coincide con lo que se leyó del origen.
-pub struct NoCoincide { pub ruta: str }
 
 pub struct Analisis {
     pub plan: iclean.plan.Plan
@@ -26,7 +28,9 @@ pub struct Tiempos {
     pub leer: u64 = 0
     pub huella: u64 = 0
     pub escribir: u64 = 0
+    /// Solo lo que el disco tuvo que esperar a la relectura.
     pub releer: u64 = 0
+    pub nombrar: u64 = 0
     pub asentar: u64 = 0
 }
 
@@ -59,7 +63,7 @@ priv fn listar(lugar: u64, raiz: str) -> Listado needs { std.sys.Fs } {
     for a in r.archivos {
         if !a.ruta.ends_with(PARTE) && !comparable(a.ruta).starts_with(registro) {
             let nombre = a.ruta[corte..a.ruta.len()].clone()
-            piezas.push(iclean.plan.Pieza { lugar, clave: a.ruta.clone(), nombre, tamano: a.tamano, mtime: a.mtime, md5: .None, cerca: true })
+            piezas.push(iclean.plan.Pieza { lugar, clave: a.ruta.clone(), nombre, tamano: a.tamano, mtime: a.mtime, huella: .None, cerca: true })
         }
     }
     Listado { piezas, ilegibles: r.ilegibles }
@@ -70,7 +74,7 @@ priv fn recordar(ix: iclean.indice.Indice, piezas: [iclean.plan.Pieza]) -> Vec<i
     let out: Vec<iclean.plan.Pieza> = []
     for p in piezas {
         let q = p.clone()
-        if !ix.hay_que_leer(p.clave, p.tamano, p.mtime) { q.md5 = ix.huella_de(p.clave) }
+        if !ix.hay_que_leer(p.clave, p.tamano, p.mtime) { q.huella = ix.huella_de(p.clave) }
         out.push(q)
     }
     out
@@ -96,7 +100,7 @@ pub fn analizar(mut ix: iclean.indice.Indice, origenes: [str], destino: str) -> 
         }
     }
     for p in iclean.plan.averiguar(recordar(ix, fuentes), recordar(ix, hay)) {
-        match try iclean.disco.huella(p.clave, .Md5) {
+        match try iclean.disco.huella(p.clave, .Blake3) {
             .Ok(h) => ix.poner(p.clave, h, p.tamano, p.mtime)
             .Err(_) => { ilegibles += 1 }
         }
@@ -105,13 +109,14 @@ pub fn analizar(mut ix: iclean.indice.Indice, origenes: [str], destino: str) -> 
 }
 
 /// Copia `de` en `a` y devuelve la huella de lo que leyó.
-priv fn volcar(de: str, a: str, mut t: iclean.copia.Tiempos) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+priv fn volcar(de: str, a: str, tamano: u64, mut t: iclean.copia.Tiempos) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(carpeta_de(a))?
     let fa = std.sys.Fs.open(de, .Read)?
     defer std.sys.Fs.close_quiet(move fa)
     let fb = std.sys.Fs.open(a, .Truncate)?
     defer std.sys.Fs.close_quiet(move fb)
-    let trozo = std.bytes.Bytes.with_capacity(TROZO)
-    let suma = iclean.md5.nueva()
+    let trozo = std.bytes.Bytes.with_capacity(std.num.min(tamano + 1, TROZO))
+    let suma = std.hash.Blake3.new()
     loop {
         trozo.clear()
         let reloj = std.time.Timer.start()
@@ -119,34 +124,59 @@ priv fn volcar(de: str, a: str, mut t: iclean.copia.Tiempos) -> str needs { std.
         let leido = reloj.elapsed_ns()
         t.leer += leido
         if n == 0 { break }
-        suma.agregar(trozo.view_of())
+        suma.update(trozo.view_of())
         let sumado = reloj.elapsed_ns()
         t.huella += sumado - leido
         std.sys.Fs.write_all(fb, trozo.view_of())?
         t.escribir += reloj.elapsed_ns() - sumado
     }
-    (move suma).terminar()
+    std.enc.hex_32(suma.finish())
 }
 
 priv fn carpeta_de(ruta: str) -> str { std.path.parent_in(std.path.host_flavor(), ruta) ?? "." }
 
-/// Copia una pieza y devuelve su huella, ya comprobada en el destino. Conserva la fecha.
-priv fn una(c: iclean.plan.Copia, final_: str, mut t: iclean.copia.Tiempos) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, iclean.copia.NoCoincide, iclean.disco.YaExiste } {
-    let parte = "${final_}${PARTE}"
-    std.sys.Fs.make_dir_all(carpeta_de(final_))?
-    let leida = volcar(c.desde.clave, parte, mut t)?
+/// Una copia escrita con su nombre provisorio, con la huella de lo que se leyó del original.
+priv struct Escrita { copia: iclean.plan.Copia, ruta: str, huella: str }
+
+/// Relee las copias provisorias y dice cuáles tienen exactamente lo que se leyó del original.
+priv fn releer(xs: [Escrita]) -> Vec<bool> needs { std.sys.Fs } {
+    let out: Vec<bool> = []
+    for x in xs { out.push((iclean.disco.huella("${x.ruta}${PARTE}", .Blake3) ?? "") == x.huella) }
+    out
+}
+
+/// Le pone a una copia ya comprobada la fecha del original y recién ahí su nombre.
+priv fn nombrar(x: Escrita) needs { std.sys.Fs } fails { std.sys.IoError, iclean.disco.YaExiste } {
+    let parte = "${x.ruta}${PARTE}"
+    std.sys.Fs.set_times(parte, .Omit, .At { value: std.time.Timestamp { ns: x.copia.desde.mtime.to_i64() * 1_000_000_000 } })?
+    if std.sys.Fs.exists(x.ruta)? { fail iclean.disco.YaExiste { ruta: x.ruta.clone() } }
+    std.sys.Fs.rename(parte, x.ruta)?
+}
+
+/// Una pieza chica ya leída, a la espera de que se escriba su tanda.
+priv struct Cargada { copia: iclean.plan.Copia, ruta: str, huella: str, datos: Vec<u8> }
+
+priv fn cargar(c: iclean.plan.Copia, final_: str, mut t: iclean.copia.Tiempos) -> Cargada needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let reloj = std.time.Timer.start()
-    let releida = iclean.disco.huella(parte, .Md5)?
-    t.releer += reloj.elapsed_ns()
-    if leida != releida { fail iclean.copia.NoCoincide { ruta: c.desde.clave.clone() } }
-    std.sys.Fs.set_times(parte, .Omit, .At { value: std.time.Timestamp { ns: c.desde.mtime.to_i64() * 1_000_000_000 } })?
-    if std.sys.Fs.exists(final_)? { fail iclean.disco.YaExiste { ruta: final_.clone() } }
-    std.sys.Fs.rename(parte, final_)?
-    leida
+    let datos = std.sys.Fs.read(c.desde.clave)?
+    let leido = reloj.elapsed_ns()
+    t.leer += leido
+    let huella = std.enc.hex_32(std.hash.blake3(datos.view_of()))
+    t.huella += reloj.elapsed_ns() - leido
+    Cargada { copia: c.clone(), ruta: final_.clone(), huella, datos }
+}
+
+priv fn descargar(x: Cargada, mut t: iclean.copia.Tiempos) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let reloj = std.time.Timer.start()
+    std.sys.Fs.make_dir_all(carpeta_de(x.ruta))?
+    let fd = std.sys.Fs.open("${x.ruta}${PARTE}", .Truncate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, x.datos.view_of())?
+    t.escribir += reloj.elapsed_ns()
 }
 
 /// Una copia hecha y releída que todavía falta confirmar en el disco.
-priv struct Hecha { copia: iclean.plan.Copia, ruta: str, md5: str }
+priv struct Hecha { copia: iclean.plan.Copia, ruta: str, huella: str }
 
 /// Obliga al disco a guardar de verdad `ruta`, y no solo en la memoria de Windows.
 priv fn asentar(ruta: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -162,39 +192,99 @@ priv fn cerrar_tanda(mut ix: iclean.indice.Indice, tanda: [Hecha], destino: str,
     for x in tanda {
         let p = x.copia.desde.clone()
         if (try asentar(x.ruta)) is .Ok(_) {
-            ix.poner(p.clave, x.md5, p.tamano, p.mtime)
-            ix.poner(x.ruta, x.md5, p.tamano, p.mtime)
+            ix.poner(p.clave, x.huella, p.tamano, p.mtime)
+            ix.poner(x.ruta, x.huella, p.tamano, p.mtime)
             r.copiados += 1
             r.bytes += p.tamano
         } else {
             r.fallidos.push(p.clave)
         }
     }
-    iclean.disco.guardar_indice(destino, ix)?
+    iclean.disco.guardar_huellas(destino, ix)?
     r.tiempos.asentar += reloj.elapsed_ns()
 }
 
-/// Hace lo que dice el plan. Un archivo que falla se anota y se sigue con el resto.
-pub fn copiar(mut ix: iclean.indice.Indice, plan: iclean.plan.Plan, destino: str) -> iclean.copia.Resultado needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+/// Una copia que no salió: se borra la copia a medias, que es nuestra y no sirve, y se anota.
+priv fn descartar(c: iclean.plan.Copia, ruta: str, mut r: iclean.copia.Resultado) needs { std.sys.Fs } {
+    let _ = (try std.sys.Fs.remove("${ruta}${PARTE}")).ok()
+    r.fallidos.push(c.desde.clave.clone())
+}
+
+/// El trabajo de disco de un paso: un archivo grande, o una tanda de chicos leídos todos y después
+/// escritos todos, para que el brazo no vaya y venga por cada foto. Empieza en `i` y devuelve
+/// dónde seguir.
+priv fn paso(copias: [iclean.plan.Copia], desde: u64, destino: str, mut escritas: Vec<Escrita>, mut r: iclean.copia.Resultado) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let i = desde
+    if copias[i].desde.tamano > CHICO {
+        let c = copias[i].clone()
+        let ruta = iclean.disco.unir(destino, c.nombre)
+        let leida: Option<str> = try volcar(c.desde.clave, "${ruta}${PARTE}", c.desde.tamano, mut r.tiempos)
+        match leida {
+            .Some(huella) => escritas.push(Escrita { copia: c, ruta, huella })
+            .None => descartar(c, ruta, mut r)
+        }
+        return i + 1
+    }
+    let lote: Vec<Cargada> = []
+    let juntados: u64 = 0
+    while i < copias.len() && juntados < LOTE {
+        let c = copias[i].clone()
+        if c.desde.tamano > CHICO { break }
+        let ruta = iclean.disco.unir(destino, c.nombre)
+        let cargada: Option<Cargada> = try cargar(c, ruta, mut r.tiempos)
+        match move cargada {
+            .Some(x) => lote.push(move x)
+            .None => descartar(c, ruta, mut r)
+        }
+        juntados += c.desde.tamano
+        i += 1
+    }
+    for x in lote {
+        if (try descargar(x, mut r.tiempos)) is .Ok(_) {
+            escritas.push(Escrita { copia: x.copia.clone(), ruta: x.ruta.clone(), huella: x.huella.clone() })
+        } else {
+            descartar(x.copia, x.ruta, mut r)
+        }
+    }
+    i
+}
+
+/// Hace lo que dice el plan. Un archivo que falla se anota y se sigue con el resto. Mientras el
+/// disco trabaja en un paso, otro núcleo relee lo que dejó escrito el anterior.
+pub fn copiar(mut ix: iclean.indice.Indice, plan: iclean.plan.Plan, destino: str) -> iclean.copia.Resultado needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
     let r = iclean.copia.Resultado { copiados: 0, bytes: 0, fallidos: [], tiempos: iclean.copia.Tiempos {} }
     std.sys.Fs.make_dir_all(destino)?
     let tanda: Vec<Hecha> = []
-    for c in plan.copiar {
-        let final_ = iclean.disco.unir(destino, c.nombre)
-        let hecha: Option<str> = try una(c, final_, mut r.tiempos)
-        match hecha {
-            .Some(md5) => tanda.push(Hecha { copia: c.clone(), ruta: final_, md5 })
-            .None => {
-                // La copia a medias es nuestra y no sirve.
-                let _ = (try std.sys.Fs.remove("${final_}${PARTE}")).ok()
-                r.fallidos.push(c.desde.clave.clone())
+    let previas: Vec<Escrita> = []
+    let i: u64 = 0
+    while i < plan.copiar.len() || !previas.is_empty() {
+        let nuevas: Vec<Escrita> = []
+        let bien: Vec<bool> = []
+        scope {
+            let relectura = fork { releer(previas) }
+            if i < plan.copiar.len() { i = paso(plan.copiar, i, destino, mut nuevas, mut r) }
+            let reloj = std.time.Timer.start()
+            bien = (move relectura).join_ok()
+            r.tiempos.releer += reloj.elapsed_ns()
+        }
+        let reloj = std.time.Timer.start()
+        for k in 0..previas.len() {
+            let x = previas[k].clone()
+            let puesta: Option<()> = if bien[k] { try nombrar(x) } else { .None }
+            if puesta is .Some(_) {
+                tanda.push(Hecha { copia: x.copia.clone(), ruta: x.ruta.clone(), huella: x.huella.clone() })
+            } else {
+                descartar(x.copia, x.ruta, mut r)
             }
         }
+        r.tiempos.nombrar += reloj.elapsed_ns()
+        previas = nuevas
         if tanda.len() >= CADA {
             cerrar_tanda(mut ix, tanda, destino, mut r)?
             tanda.clear()
         }
     }
+    // También si no hubo nada que copiar: vale guardar lo que se leyó para saberlo.
     cerrar_tanda(mut ix, tanda, destino, mut r)?
     r
 }

@@ -1,141 +1,143 @@
-<img src="docs/img/portada.svg" alt="ICLEAN. Una sola copia de cada foto. Desde donde estén, hacia donde quieras. Escrito en Blood." width="100%">
+<img src="docs/img/portada.svg" alt="iclean. Every photo. Once. From everywhere, to anywhere. Written in Blood." width="100%">
 
-Tus fotos están en Drive, en iCloud, en dos discos y en una carpeta que se llama "copia de copia".
-Iclean las junta en un solo lugar y guarda **una copia de cada una**.
+Your photos live in Drive, in iCloud, on two hard drives and in a folder called "copy of copy".
+Iclean brings them together in one place and keeps **one copy of each**.
 
 ```
-> 0,8 MB la línea de órdenes, 1,7 MB la ventana
-> cero Electron, cero navegador adentro
-> 5 MB de memoria para revisar 2 GB de fotos
-> código abierto (MIT), escrito en Blood
+> 0.8 MB command line, 1.7 MB window
+> zero Electron, no browser inside
+> 5 MB of memory to scan 2 GB of photos
+> open source (MIT), written in Blood
 ```
 
 > [!WARNING]
-> **En construcción.** Blood es un lenguaje en etapa pre-alfa y esta versión también. Hoy funcionan
-> la búsqueda de copias y la copia entre carpetas y discos. No la uses como única copia de seguridad.
+> **Work in progress.** Blood is a pre-alpha language, and so is this version. Finding duplicates and
+> copying between folders and drives work today. Don't use it as your only backup.
 
-## CÓMO FUNCIONA
+## HOW IT WORKS
 
-De dónde vienen las fotos y a dónde van no cambia nada en el medio.
+Where photos come from and where they go changes nothing in the middle.
 
 ```
- ORÍGENES (uno o varios)     LÓGICA (una sola)           DESTINO
- iCloud         ─┐    1. listar                    ┌─ Disco local
- Google Drive   ─┤    2. detectar repetidas        ├─ Disco externo
- Disco local    ─┼──► 3. decidir qué falta     ───►├─ Google Drive
- Disco externo  ─┤    4. copiar                    ├─ iCloud
- Otro servicio  ─┘    5. releer y comprobar        └─ Otro servicio
+ SOURCES (one or many)       LOGIC (only one)            DESTINATION
+ iCloud         ─┐    1. list                      ┌─ Local drive
+ Google Drive   ─┤    2. find duplicates           ├─ External drive
+ Local drive    ─┼──► 3. decide what is missing ──►├─ Google Drive
+ External drive ─┤    4. copy                      ├─ iCloud
+ Other service  ─┘    5. read back and check       └─ Other service
 ```
 
-- **Repetida quiere decir idéntica**, byte por byte. El nombre no importa.
-- **Si una foto está en Drive y en un disco**, sale del disco. No se descarga.
-- **Ante la duda, copia.** Nunca descarta algo que no pudo comprobar.
-- **Buscar solo lee.** No borra ni mueve nada.
+- **Duplicate means identical**, byte for byte. The name doesn't matter.
+- **If a photo is in Drive and on a drive**, it comes from the drive. Nothing is downloaded.
+- **When in doubt, it copies.** It never skips a file it couldn't check.
+- **Originals are never touched.** Searching only reads, and copying never replaces a file.
 
-## QUÉ FUNCIONA HOY
+## WHAT WORKS TODAY
 
-| | Estado |
+| | Status |
 |---|---|
-| Buscar copias en una carpeta o disco | **Funciona** |
-| Ventana | **Funciona**, primera versión |
-| Juntar varias carpetas o discos en uno, sin repetir | **Funciona** en la línea de órdenes, falta en la ventana |
-| Google Drive | Escrito, sin probar todavía contra Drive |
-| iCloud y otros servicios | En camino |
+| Find duplicates in a folder or drive | **Works** |
+| Merge several folders or drives into one, without duplicates | **Works** on the command line, not in the window yet |
+| Window | **Works**, first version |
+| Google Drive | Written, not yet tested against Drive |
+| iCloud and other services | On the way |
 
-## LOS NÚMEROS
+## THE NUMBERS
 
-Los cuatro programas revisan los mismos archivos, en la misma PC, y encuentran las mismas copias.
+All four programs scan the same files, on the same PC, and find the same duplicates.
 
-### Leyendo de un disco externo USB
+### Reading from an external USB drive
 
-<img src="docs/img/disco.svg" alt="Tiempo para encontrar copias leyendo de un disco externo USB, por tipo de archivo y programa" width="100%">
+<img src="docs/img/disco.svg" alt="Time to find duplicates on an external USB drive, by kind of file and program" width="100%">
 
-### Con los archivos ya en memoria
+### With files already in memory
 
-<img src="docs/img/memoria.svg" alt="Tiempo para encontrar copias con los archivos ya en memoria, por tipo de archivo y programa" width="100%">
+<img src="docs/img/memoria.svg" alt="Time to find duplicates with files already in memory, by kind of file and program" width="100%">
 
-### Juntar cuatro carpetas en una
+### Merging four folders into one
 
-750 archivos, 150 de ellos repetidos, dentro del mismo disco externo. Se cuenta hasta que todo queda
-escrito en el disco. Mediana de cuatro vueltas:
+750 files, 150 of them duplicates, on the same external drive. Time counts until everything is written
+to disk. Median of four runs:
 
-| | Tiempo | Archivos que quedan |
+| | Time | Files left |
 |---|---|---|
-| **Iclean** | **24,1 s** | **600**, releídos y sin repetidos |
-| robocopy | 32,5 s | 750, con los repetidos |
+| **Iclean** | **24.1 s** | **600**, read back, no duplicates |
+| robocopy | 32.5 s | 750, duplicates included |
 
-Si no se espera al disco, robocopy devuelve el control en 26,6 s. Los tiempos varían bastante entre
-vueltas; están todos en `mediciones/copia-robocopy.json`.
+Without waiting for the disk, robocopy returns in 26.6 s. Times vary quite a bit between runs; all of
+them are in `mediciones/copia-robocopy.json`.
 
-### Tamaño y memoria
+### Size and memory
 
-<img src="docs/img/peso.svg" alt="Tamaño del programa y memoria máxima de cada programa" width="100%">
+<img src="docs/img/peso.svg" alt="Program size and peak memory of each program" width="100%">
 
-**Dónde perdemos todavía:** con miles de archivos chicos, tanto en disco como en memoria. En videos
-desde un disco externo empatamos con fclones. Es lo próximo que vamos a mejorar.
+**Where we still lose:** thousands of small files, both on disk and in memory. With videos on an
+external drive we tie with fclones. That's what we're improving next.
 
 <details>
-<summary><b>Cómo se midió</b></summary>
+<summary><b>How it was measured</b></summary>
 
-- Windows 11, disco externo USB Samsung M3 Portable. Archivos sintéticos y reproducibles, creados con
-  `mediciones/datos.cjs` y `mediciones/datos-extra.cjs`.
-- Los programas se turnan en cada vuelta y se publica la mediana. En la prueba de disco, Windows
-  saca los archivos de la memoria antes de cada corrida.
-- fclones con `--min 1`; Czkawka con `-m 1 -H`, sin su caché, para que todos lean todo.
-- "Iclean anterior" es solo el motor de la versión en Rust, sin su ventana.
-- Mediciones del 29 de diciembre de 2026, sobre versiones de desarrollo de ese mismo día.
-- Los resultados crudos están en `mediciones/*.json`. Los gráficos salen de ahí con
+- Windows 11, Samsung M3 Portable external USB drive. Synthetic, reproducible files created with
+  `mediciones/datos.cjs` and `mediciones/datos-extra.cjs`.
+- Programs take turns in every round, and the median is reported. In the disk test, Windows drops the
+  files from memory before each run.
+- fclones with `--min 1`; Czkawka with `-m 1 -H`, without its cache, so everyone reads everything.
+- "Old Iclean" is only the engine of the Rust version, without its window.
+- Measured on December 29, 2026, on development builds from that day.
+- Raw results are in `mediciones/*.json`. The charts are drawn from them with
   `node mediciones/graficos.cjs`.
 
 </details>
 
-## POR QUÉ BLOOD
+## WHY BLOOD
 
-[Blood](https://blood-lang.org) es un lenguaje de sistemas de Anomaly. Para un programa que toca tus fotos, sirve para esto:
+[Blood](https://blood-lang.org) is a systems language by Anomaly. For a program that touches your
+photos, it helps with this:
 
-- **Los permisos están en el código.** Cada función declara si usa el disco, la red o el reloj, y el
-  compilador rechaza la que usa algo que no declaró.
-- **Nada queda colgado.** Si el programa lanza un proceso y se olvida de cerrarlo, no compila.
-- **La regla más importante está verificada.** Un modelo de la papelera se revisa en todos sus
-  estados: nada se manda a la papelera sin releer antes la copia.
+- **Permissions are in the code.** Every function declares whether it uses the disk, the network or
+  the clock, and the compiler rejects one that uses something it didn't declare.
+- **Nothing is left hanging.** If the program starts a process and forgets to close it, it doesn't
+  compile.
+- **The most important rule is checked.** A model of the trash is explored in all its states: nothing
+  goes to the trash without reading the copy back first.
 
-## USARLO
+## USING IT
 
 ```
-iclean duplicados D:\Fotos
-iclean analizar  D:\Fotos E:\Celular C:\Viejas  D:\Todo
-iclean copiar    D:\Fotos E:\Celular C:\Viejas  D:\Todo
+iclean dupes  D:\Photos
+iclean plan   D:\Photos E:\Phone C:\Old  D:\Everything
+iclean copy   D:\Photos E:\Phone C:\Old  D:\Everything
 ```
 
-`analizar` dice qué se copiaría y no escribe nada. `copiar` junta todas las carpetas en la última, relee
-cada copia y no toca los originales. Si se corta, la próxima vez sigue con lo que falta.
+`plan` tells you what would be copied and writes nothing. `copy` merges all folders into the last one,
+reads every copy back and leaves the originals alone. If it's interrupted, next time it continues with
+what's missing.
 
-Para compilarlo hacen falta Blood 0.0.26 y Visual Studio Build Tools con C++, el SDK de Windows y Clang:
+To build it you need Blood 0.0.26 and Visual Studio Build Tools with C++, the Windows SDK and Clang:
 
 ```
 construir.cmd
 ```
 
-Deja `iclean.exe` e `iclean-ventana.exe` en la carpeta `listo`.
+It leaves `iclean.exe` and `iclean-ventana.exe` in the `listo` folder.
 
-## GOOGLE DRIVE Y TUS DATOS
+## GOOGLE DRIVE AND YOUR DATA
 
-- **Cada persona conecta su propio Drive, directo con Google.** No hay ningún servidor nuestro en el
-  medio, y nadie más ve tus archivos ni tu cuenta.
-- **La conexión segura la hace `curl.exe`, que ya viene con Windows.** Es una medida temporal: la
-  criptografía de red de Blood todavía no fue auditada. Cuando lo esté, la reemplazamos.
-- Las credenciales quedan en tu PC, fuera del repositorio.
+- **Each person connects their own Drive, directly with Google.** There is no server of ours in
+  between, and nobody else sees your files or your account.
+- **The secure connection is made by `curl.exe`, which ships with Windows.** This is temporary: Blood's
+  network cryptography hasn't been audited yet. Once it is, we'll replace it.
+- Credentials stay on your PC, outside the repository.
 
-## LA VERSIÓN ANTERIOR
+## THE OLD VERSION
 
-La app original, hecha con Tauri, Rust y React, sigue en
-[`version-anterior`](version-anterior) mientras la nueva la alcanza. Hace el respaldo completo de
-Drive. Desde esa carpeta se inicia con `npm install` y `npm run tauri dev`. Necesita tus
-propias credenciales de Google: un `client_secret*.json` de tipo "app de escritorio" en
-`%APPDATA%\Iclean\secrets`. **Nunca lo subas a git.**
+The original app, made with Tauri, Rust and React, lives in [`version-anterior`](version-anterior)
+while the new one catches up. It does the full Drive backup. From that folder, start it with
+`npm install` and `npm run tauri dev`. It needs your own Google credentials: a `client_secret*.json` of
+type "desktop app" in `%APPDATA%\Iclean\secrets`. **Never commit it to git.**
 
 ---
 
-Hecho por [Felipe Giovanardi](https://github.com/Felipe2194) · [LinkedIn](https://www.linkedin.com/in/felipe-giovanardi/)
+Made by [Felipe Giovanardi](https://github.com/Felipe2194) · [LinkedIn](https://www.linkedin.com/in/felipe-giovanardi/)
 
-Licencia [MIT](LICENSE). Iclean es un proyecto independiente. No es un producto de Anomaly, Google ni Apple.
+[MIT](LICENSE) license. Iclean is an independent project. It is not a product of Anomaly, Google or Apple.

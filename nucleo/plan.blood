@@ -13,8 +13,8 @@ pub struct Pieza {
     pub nombre: str
     pub tamano: u64
     pub mtime: u64
-    /// La huella, si el lugar la da o ya se calculó.
-    pub md5: Option<str>
+    /// La huella, si el lugar la da o ya se calculó. Todas las de un plan son del mismo tipo.
+    pub huella: Option<str>
     /// Si está en un disco de este PC y no hay que descargarla.
     pub cerca: bool
 }
@@ -34,7 +34,7 @@ pub struct Plan {
 }
 
 priv fn contenido(p: iclean.plan.Pieza) -> Option<str> {
-    if p.md5 is .Some(h) { .Some("${p.tamano}:${h.lower()}") } else { .None }
+    if p.huella is .Some(h) { .Some("${p.tamano}:${h.lower()}") } else { .None }
 }
 
 /// Las piezas cuya huella hace falta para decidir: comparten tamaño con otra y no la traen. A las
@@ -45,8 +45,8 @@ pub fn averiguar(origen: [iclean.plan.Pieza], destino: [iclean.plan.Pieza]) -> V
     let del_origen = cuantas.clone()
     for p in destino { cuantas.insert(p.tamano, (cuantas.lookup(p.tamano) ?? 0) + 1) }
     let out: Vec<iclean.plan.Pieza> = []
-    for p in origen { if p.md5 is .None && (cuantas.lookup(p.tamano) ?? 0) > 1 { out.push(p.clone()) } }
-    for p in destino { if p.md5 is .None && (del_origen.lookup(p.tamano) ?? 0) > 0 { out.push(p.clone()) } }
+    for p in origen { if p.huella is .None && (cuantas.lookup(p.tamano) ?? 0) > 1 { out.push(p.clone()) } }
+    for p in destino { if p.huella is .None && (del_origen.lookup(p.tamano) ?? 0) > 0 { out.push(p.clone()) } }
     out
 }
 

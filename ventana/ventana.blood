@@ -25,14 +25,14 @@ pub enum Msg { Buscar, Mirar }
 
 priv fn c(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 
-/// Bytes para leer de un vistazo: `2,04 GB`.
+/// Bytes para leer de un vistazo: `2.04 GB`.
 pub fn legible(bytes: u64) -> str {
     let div: u64 = if bytes >= 1_000_000_000 { 1_000_000_000 } else if bytes >= 1_000_000 { 1_000_000 } else { 1_000 }
     let unidad = if div == 1_000_000_000 { "GB" } else if div == 1_000_000 { "MB" } else { "KB" }
     let cent = bytes / (div / 100)
     let resto = cent % 100
     let cero = if resto < 10 { "0" } else { "" }
-    "${cent / 100},${cero}${resto} ${unidad}"
+    "${cent / 100}.${cero}${resto} ${unidad}"
 }
 
 priv fn mono(pt: f32, color: u32) -> ui.Style {
@@ -61,7 +61,7 @@ priv fn fila(mut v: ui.View<Msg>, i: u64, g: iclean.informe.GrupoInforme, mayor:
         v.row("texto", ui.Box { gap: 16.0 }) { mut v =>
             v.text("ruta", g.rutas[0], nombre)
             v.space()
-            v.text("peso", "${g.rutas.len()} copias  ${legible(libera)}", peso)
+            v.text("peso", "${g.rutas.len()} copies  ${legible(libera)}", peso)
         }
         v.row("pista", ui.Box { w: .Fixed { pt: 480.0 }, h: .Fixed { pt: 6.0 }, style: pista }) { mut v =>
             v.row("barra", ui.Box { w: .Fixed { pt: ancho }, h: .Fill, style: barra }) { mut _v => () }
@@ -71,7 +71,7 @@ priv fn fila(mut v: ui.View<Msg>, i: u64, g: iclean.informe.GrupoInforme, mayor:
 
 pub fn dibujar(s: iclean.ventana.Estado, mut v: ui.View<Msg>) {
     let raiz = v.style(ui.Style { bg: .Some(c(FONDO)), pad: ui.Insets.all(32.0) })
-    let marca = v.style(mono(30.0, ROJO))
+    let marca = v.style(mono(30.0, TINTA))
     let titulo = v.style(mono(15.0, TINTA))
     let nota = v.style(mono(13.0, GRIS))
     let boton = v.style(ui.Style {
@@ -79,23 +79,23 @@ pub fn dibujar(s: iclean.ventana.Estado, mut v: ui.View<Msg>) {
     })
     v.col("raiz", ui.Box { h: .Fill, gap: 24.0, style: raiz }) { mut v =>
         v.row("cabeza", ui.Box { align: .Center, gap: 20.0 }) { mut v =>
-            v.text("marca", "ICLEAN", marca)
-            v.text("lema", "una sola copia de cada cosa", nota)
+            v.text("marca", "iclean", marca)
+            v.text("lema", "every photo. once.", nota)
             v.space()
-            if !(s.fase is .Buscando) { v.button_styled("buscar", "BUSCAR COPIAS", boton, .Buscar) }
+            if !(s.fase is .Buscando) { v.button_styled("buscar", "FIND DUPLICATES", boton, .Buscar) }
         }
         v.text("carpeta", s.carpeta, titulo)
         match s.fase {
-            .Quieta => v.text("ayuda", "Busca archivos idénticos. Solo lee: no borra ni mueve nada.", nota)
-            .Buscando => v.text("ayuda", "LEYENDO...", titulo)
+            .Quieta => v.text("ayuda", "Finds identical files. Read only: nothing is deleted or moved.", nota)
+            .Buscando => v.text("ayuda", "READING...", titulo)
             .Fallo { motivo } => v.text("ayuda", motivo, titulo)
             .Lista { informe } => {
                 v.row("cifras", ui.Box { gap: 48.0 }) { mut v =>
-                    cifra(mut v, "libera", legible(informe.recuperable), "se pueden recuperar", ROJO_VIVO)
-                    cifra(mut v, "archivos", "${informe.archivos}", "archivos, ${legible(informe.bytes)}", TINTA)
-                    cifra(mut v, "tiempo", "${informe.ms} ms", "en recorrer y comparar", TINTA)
+                    cifra(mut v, "libera", legible(informe.recuperable), "can be recovered", ROJO_VIVO)
+                    cifra(mut v, "archivos", "${informe.archivos}", "files, ${legible(informe.bytes)}", TINTA)
+                    cifra(mut v, "tiempo", "${informe.ms} ms", "to scan and compare", TINTA)
                 }
-                if informe.ilegibles > 0 { v.text("ilegibles", "${informe.ilegibles} archivos o carpetas no se pudieron leer", nota) }
+                if informe.ilegibles > 0 { v.text("ilegibles", "${informe.ilegibles} files or folders could not be read", nota) }
                 let mayor: u64 = 0
                 for g in informe.grupos { mayor = std.num.max(mayor, g.tamano * (g.rutas.len() - 1)) }
                 v.scroll("grupos", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>

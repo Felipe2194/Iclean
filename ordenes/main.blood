@@ -4,7 +4,7 @@ namespace iclean.ordenes
 /// Los grupos que se listan; el total de lo recuperable cuenta todos.
 priv const MAX_GRUPOS: u64 = 200
 
-priv const AYUDA: str = "uso:\n  iclean duplicados CARPETA          busca copias exactas; no toca nada\n  iclean analizar ORIGEN [OTRO..] DESTINO   dice que se copiaria; no escribe nada\n  iclean copiar ORIGEN [OTRO..] DESTINO     junta los origenes en DESTINO sin repetir\n  iclean indexar BIBLIOTECA [OTRA..] actualiza _Registro/index.json\n"
+priv const AYUDA: str = "usage:\n  iclean dupes FOLDER                     find exact duplicates; changes nothing\n  iclean plan SOURCE [MORE..] DESTINATION  show what would be copied; writes nothing\n  iclean copy SOURCE [MORE..] DESTINATION  merge the sources into DESTINATION, one copy of each file\n  iclean index LIBRARY [MORE..]           update _Registro/index.json\n"
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let args = std.os.args()
@@ -15,13 +15,13 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Cloc
         return 2
     }
     if !std.sys.Fs.exists(carpeta)? {
-        std.sys.Stdio.eprintln("no existe la carpeta: ${carpeta}")
+        std.sys.Stdio.eprintln("folder not found: ${carpeta}")
         return 1
     }
     let reloj = std.time.Timer.start()
     provide { std.tasks.PoolTasks } {
         match orden {
-            "duplicados" => {
+            "dupes" | "duplicados" => {
                 let d = iclean.disco.buscar_duplicados(carpeta)
                 let libera = iclean.duplicados.recuperable(d.grupos)
                 if args.get_cloned(2) is .Some(salida) {
@@ -32,17 +32,17 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Cloc
                     let inf = iclean.informe.Informe { archivos: d.archivos, bytes: d.bytes, ilegibles: d.ilegibles, recuperable: libera, ms: reloj.elapsed_ms(), grupos }
                     std.sys.Fs.write_atomic(salida, std.json.encode(inf))?
                 }
-                std.sys.Stdio.write_out("archivos=${d.archivos} bytes=${d.bytes} grupos=${d.grupos.len()} recuperable=${libera} ilegibles=${d.ilegibles} ms=${reloj.elapsed_ms()}\n")?
+                std.sys.Stdio.write_out("files=${d.archivos} bytes=${d.bytes} groups=${d.grupos.len()} recoverable=${libera} unreadable=${d.ilegibles} ms=${reloj.elapsed_ms()}\n")?
                 0
             }
-            "indexar" => {
+            "index" | "indexar" => {
                 let ix = iclean.disco.abrir_indice(carpeta)?
                 let r = iclean.disco.indexar(mut ix, args.view_of()[1..args.len()])
                 iclean.disco.guardar_indice(carpeta, ix)?
-                std.sys.Stdio.write_out("archivos=${r.archivos} leidos=${r.leidos} ilegibles=${r.ilegibles} ms=${reloj.elapsed_ms()}\n")?
+                std.sys.Stdio.write_out("files=${r.archivos} read=${r.leidos} unreadable=${r.ilegibles} ms=${reloj.elapsed_ms()}\n")?
                 0
             }
-            "analizar" | "copiar" => {
+            "plan" | "copy" | "analizar" | "copiar" => {
                 if args.len() < 3 {
                     std.sys.Stdio.write_out(AYUDA)?
                     return 2
@@ -51,24 +51,24 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Cloc
                 let origenes = args.view_of()[1..args.len() - 1]
                 for o in origenes {
                     if !std.sys.Fs.exists(o)? {
-                        std.sys.Stdio.eprintln("no existe la carpeta: ${o}")
+                        std.sys.Stdio.eprintln("folder not found: ${o}")
                         return 1
                     }
                 }
-                let ix = iclean.disco.abrir_indice(destino)?
+                let ix = iclean.disco.abrir_huellas(destino)
                 let a = iclean.copia.analizar(mut ix, origenes, destino) catch {
                     iclean.copia.Encimadas { origen, destino } => {
-                        std.sys.Stdio.eprintln("una carpeta esta adentro de la otra: ${origen} y ${destino}")
+                        std.sys.Stdio.eprintln("one folder is inside the other: ${origen} and ${destino}")
                         return 1
                     }
                 }
-                std.sys.Stdio.write_out("archivos=${a.archivos} a_copiar=${a.plan.copiar.len()} bytes=${a.plan.bytes} repetidos=${a.plan.repetidas} ya_estaban=${a.plan.ya_estan} ilegibles=${a.ilegibles} ms=${reloj.elapsed_ms()}\n")?
-                if orden == "analizar" { return 0 }
+                std.sys.Stdio.write_out("files=${a.archivos} to_copy=${a.plan.copiar.len()} bytes=${a.plan.bytes} duplicates=${a.plan.repetidas} already_there=${a.plan.ya_estan} unreadable=${a.ilegibles} ms=${reloj.elapsed_ms()}\n")?
+                if orden == "plan" || orden == "analizar" { return 0 }
                 let r = iclean.copia.copiar(mut ix, a.plan, destino)?
-                for f in r.fallidos { std.sys.Stdio.eprintln("no se pudo copiar: ${f}") }
-                std.sys.Stdio.write_out("copiados=${r.copiados} bytes=${r.bytes} fallidos=${r.fallidos.len()} ms=${reloj.elapsed_ms()}\n")?
+                for f in r.fallidos { std.sys.Stdio.eprintln("could not copy: ${f}") }
+                std.sys.Stdio.write_out("copied=${r.copiados} bytes=${r.bytes} failed=${r.fallidos.len()} ms=${reloj.elapsed_ms()}\n")?
                 let t = r.tiempos
-                std.sys.Stdio.write_out("etapas_ms leer=${t.leer / 1_000_000} huella=${t.huella / 1_000_000} escribir=${t.escribir / 1_000_000} releer=${t.releer / 1_000_000} asentar=${t.asentar / 1_000_000}\n")?
+                std.sys.Stdio.write_out("stages_ms read=${t.leer / 1_000_000} hash=${t.huella / 1_000_000} write=${t.escribir / 1_000_000} verify_wait=${t.releer / 1_000_000} rename=${t.nombrar / 1_000_000} flush=${t.asentar / 1_000_000}\n")?
                 if r.fallidos.is_empty() { 0 } else { 1 }
             }
             _ => {

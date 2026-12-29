@@ -28,4 +28,4 @@ foto=f'<rect width="256" height="256" fill="{F}"/><rect x="24" y="24" width="208
 guardar('icono.svg',svg(256,256,foto+f'<rect x="33" y="33" width="190" height="190" fill="none" stroke="{T}" stroke-width="18"/>'))
 M='ui-monospace,SFMono-Regular,Menlo,Consolas,monospace'
 p,x=palabra(0,T)
-guardar('../docs/img/portada.svg',svg(860,330,f'<g transform="translate(48,20) scale(1.12)">{p}</g><text x="48" y="262" font-family="{M}" font-size="22" font-weight="700" letter-spacing="1" fill="{T}">UNA SOLA COPIA DE CADA FOTO.</text><text x="48" y="290" font-family="{M}" font-size="14" fill="#8a8a8a">Desde donde estén, hacia donde quieras. Escrito en Blood.</text>',F,'iclean: una sola copia de cada foto'))
+guardar('../docs/img/portada.svg',svg(860,330,f'<g transform="translate(48,20) scale(1.12)">{p}</g><text x="48" y="262" font-family="{M}" font-size="22" font-weight="700" letter-spacing="1" fill="{T}">EVERY PHOTO. ONCE.</text><text x="48" y="290" font-family="{M}" font-size="14" fill="#8a8a8a">From everywhere, to anywhere. Written in Blood.</text>',F,'iclean: every photo, once'))

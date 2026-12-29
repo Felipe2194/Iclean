@@ -1,9 +1,9 @@
 namespace iclean.ventana
 
 test "los tamanos se leen de un vistazo" {
-    assert legible(2_040_000_000) == "2,04 GB"
-    assert legible(410_112) == "410,11 KB"
-    assert legible(0) == "0,00 KB"
+    assert legible(2_040_000_000) == "2.04 GB"
+    assert legible(410_112) == "410.11 KB"
+    assert legible(0) == "0.00 KB"
 }
 
 test "la barra de cada grupo va a escala del que mas libera" {

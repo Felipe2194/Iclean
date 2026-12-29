@@ -32,7 +32,7 @@ priv fn atender(mut s: iclean.ventana.Estado, move m: Msg, mut cmds: ui.Cmds<Msg
                 s.fase = .Buscando
                 cmds.after(std.time.millis(150), .Mirar)
             } else {
-                s.fase = .Fallo { motivo: "no se pudo iniciar iclean.exe" }
+                s.fase = .Fallo { motivo: "could not start iclean.exe" }
             }
         }
         .Mirar => {
@@ -41,7 +41,7 @@ priv fn atender(mut s: iclean.ventana.Estado, move m: Msg, mut cmds: ui.Cmds<Msg
                 .Some(t) => {
                     s.fase = match try std.json.decode<iclean.informe.Informe>(t) {
                         .Ok(informe) => .Lista { informe }
-                        .Err(_) => .Fallo { motivo: "el resultado no se entiende" }
+                        .Err(_) => .Fallo { motivo: "the result could not be read" }
                     }
                 }
                 .None => cmds.after(std.time.millis(150), .Mirar)

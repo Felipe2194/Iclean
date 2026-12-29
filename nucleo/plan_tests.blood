@@ -1,7 +1,7 @@
 namespace iclean.plan_tests
 
-priv fn pieza(lugar: u64, move nombre: str, tamano: u64, move md5: Option<str>, cerca: bool) -> iclean.plan.Pieza {
-    iclean.plan.Pieza { lugar, clave: "${lugar}/${nombre}", nombre, tamano, mtime: 0, md5, cerca }
+priv fn pieza(lugar: u64, move nombre: str, tamano: u64, move huella: Option<str>, cerca: bool) -> iclean.plan.Pieza {
+    iclean.plan.Pieza { lugar, clave: "${lugar}/${nombre}", nombre, tamano, mtime: 0, huella, cerca }
 }
 
 test "la misma foto en Drive y en el disco se copia una vez y desde el disco" {

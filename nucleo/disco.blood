@@ -282,6 +282,24 @@ pub fn guardar_indice(raiz: str, ix: iclean.indice.Indice) needs { std.sys.Fs } 
     std.sys.Fs.write_atomic(ruta_indice(raiz), ix.escribir())?
 }
 
+priv fn ruta_huellas(raiz: str) -> str { unir(registro(raiz), "huellas.json") }
+
+/// Las huellas BLAKE3 ya calculadas entre discos. Van aparte de `index.json`, que guarda las MD5
+/// que hacen falta para comparar con Drive y es unas ocho veces más lento de calcular. Es solo
+/// memoria para ir más rápido: si está roto se empieza de cero y se vuelve a leer.
+pub fn abrir_huellas(raiz: str) -> iclean.indice.Indice needs { std.sys.Fs } {
+    let texto: Option<str> = try std.sys.Fs.read_text(ruta_huellas(raiz))
+    match texto {
+        .Some(t) => match try iclean.indice.leer(t) { .Ok(ix) => ix, .Err(_) => iclean.indice.vacio() }
+        .None => iclean.indice.vacio()
+    }
+}
+
+pub fn guardar_huellas(raiz: str, ix: iclean.indice.Indice) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(registro(raiz))?
+    std.sys.Fs.write_atomic(ruta_huellas(raiz), ix.escribir())?
+}
+
 @derive(Copy, Eq, Show)
 pub struct Indexado { pub archivos: u64, pub leidos: u64, pub ilegibles: u64 }
 

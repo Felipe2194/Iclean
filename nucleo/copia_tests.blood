@@ -9,7 +9,7 @@ priv fn sembrar() needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 test "junta cuatro carpetas sin repetir, no toca los origenes y la segunda vez no copia nada" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
         sembrar()?
         let de = ["/a", "/b", "/c", "/d"]
         let ix = iclean.indice.vacio()
@@ -22,14 +22,14 @@ test "junta cuatro carpetas sin repetir, no toca los origenes y la segunda vez n
         assert std.sys.Fs.read_text("/todo/playa (2).jpg")? == "nieve"
         assert std.sys.Fs.read_text("/b/copia.jpg")? == "arena"
         assert std.sys.Fs.list("/todo")?.len() == 4
-        let otra = iclean.disco.abrir_indice("/todo")?
+        let otra = iclean.disco.abrir_huellas("/todo")
         let b = iclean.copia.analizar(mut otra, de, "/todo")?
         assert b.plan.copiar.is_empty()
     }
 }
 
 test "no reemplaza un archivo que aparecio en el destino" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
         sembrar()?
         let ix = iclean.indice.vacio()
         let a = iclean.copia.analizar(mut ix, ["/d"], "/todo")?
