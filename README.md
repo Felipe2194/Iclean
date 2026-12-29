@@ -37,9 +37,10 @@ Where photos come from and where they go changes nothing in the middle.
 | | Status |
 |---|---|
 | Find duplicates in a folder or drive | **Works** |
-| Merge several folders or drives into one, without duplicates | **Works** on the command line, not in the window yet |
-| Window | **Works**, first version |
-| Google Drive as a source | **Works** for the photos and videos you own, on the command line. It doesn't keep Drive's folders yet |
+| Merge several folders or drives into one, without duplicates | **Works**: copy or move, from the menu |
+| Find and delete duplicates, from the menu | **Works** |
+| Window | On hold: the terminal does everything |
+| Google Drive as a source | **Works** for the photos and videos you own. It doesn't keep Drive's folders yet |
 | iCloud and other services | On the way |
 
 ## THE NUMBERS
@@ -118,6 +119,21 @@ photos, it helps with this:
 
 ## USING IT
 
+Run `iclean` and it opens a menu in the terminal:
+
+```
+1  Copy           folders, a .zip or Google Drive into one folder, no repeats
+2  Duplicates     find identical photos and videos, and delete the extras
+3  Move           same as copy, then remove the originals
+4  Google Drive   connect it, read only
+```
+
+It always shows what would happen first, and asks before doing it. Deleting and moving use the
+Windows Recycle Bin, and only after reading both files again and finding them identical. Drives without
+a Recycle Bin, like USB sticks, delete for good.
+
+The same things from scripts, except deleting and moving, which only the menu does:
+
 ```
 iclean dupes  D:\Photos
 iclean plan   D:\Photos E:\Phone C:\Old  D:\Everything
@@ -147,7 +163,7 @@ To build it you need Blood 0.0.26 and Visual Studio Build Tools with C++, the Wi
 construir.cmd
 ```
 
-It leaves `iclean.exe` and `iclean-ventana.exe` in the `listo` folder.
+It leaves `iclean.exe` in the `listo` folder. One program, one terminal: run it with nothing else and it opens the menu.
 
 ## GOOGLE DRIVE AND YOUR DATA
 

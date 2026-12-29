@@ -6,25 +6,44 @@ namespace iclean.pantalla
 priv const LOGO: [str; 5] = ["▄▄          ██                        ", "▀▀          ██                        ", "██  ▄█▀▀█▄  ██  ▄█▀▀█▄  ▄█▀▀██  ██▀▀█▄", "██  ██      ██  ██▀▀▀▀  ██  ██  ██  ██", "██  ▀█▄▄█▀  ██  ▀█▄▄█▀  ▀█▄▄██  ██  ██"]
 priv const ANCHO: u64 = 38
 
-pub struct Pantalla { priv color: bool }
+/// El fondo y la letra de siempre cuando Iclean ocupa toda la terminal.
+priv const BASE: str = "\u{1b}[0;38;2;242;242;242;48;2;10;10;10m"
+
+pub struct Pantalla { priv color: bool, priv entera: bool }
 
 pub fn abrir() -> iclean.pantalla.Pantalla needs { std.sys.Env, std.sys.Stdio, std.os.Libc } {
-    iclean.pantalla.Pantalla { color: std.sys.ColorMode.Auto.is_enabled(1) }
+    iclean.pantalla.Pantalla { color: std.sys.ColorMode.Auto.is_enabled(1), entera: false }
+}
+
+/// Toda la terminal para Iclean, siempre en negro sea cual sea el tema de la persona.
+pub fn abrir_entera() -> iclean.pantalla.Pantalla needs { std.sys.Env, std.sys.Stdio, std.os.Libc } {
+    let color = std.sys.Stdio.is_tty(1) && std.sys.ColorMode.Always.is_enabled(1)
+    iclean.pantalla.Pantalla { color, entera: color }
+}
+
+pub fn Pantalla.limpiar(p: iclean.pantalla.Pantalla) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    // Pinta también el margen donde la terminal lo permite, y después cada celda.
+    if p.entera { std.sys.Stdio.write_out("\u{1b}]0;iclean\u{1b}\\\u{1b}]11;#0a0a0a\u{1b}\\${BASE}\u{1b}[H\u{1b}[2J\u{1b}[3J")? }
+}
+
+/// Deja la terminal como estaba.
+pub fn Pantalla.cerrar(p: iclean.pantalla.Pantalla) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if p.entera { std.sys.Stdio.write_out("\u{1b}]111\u{1b}\\\u{1b}[0m\u{1b}[H\u{1b}[2J\u{1b}[3J")? }
 }
 
 priv fn Pantalla.con(p: iclean.pantalla.Pantalla, codigo: str, t: str) -> str {
-    if p.color && !t.is_empty() { "\u{1b}[${codigo}m${t}\u{1b}[0m" } else { t.clone() }
+    if p.color && !t.is_empty() { "\u{1b}[${codigo}m${t}${if p.entera { BASE } else { "\u{1b}[0m" }}" } else { t.clone() }
 }
 
 pub fn Pantalla.rojo(p: iclean.pantalla.Pantalla, t: str) -> str { p.con("1;38;2;255;64;87", t) }
 pub fn Pantalla.gris(p: iclean.pantalla.Pantalla, t: str) -> str { p.con("38;2;138;138;138", t) }
 pub fn Pantalla.fuerte(p: iclean.pantalla.Pantalla, t: str) -> str { p.con("1;38;2;242;242;242", t) }
 
-pub fn Pantalla.decir(_p: iclean.pantalla.Pantalla, t: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("  ${t}\n")?
+pub fn Pantalla.decir(p: iclean.pantalla.Pantalla, t: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("  ${t}${if p.entera { "\u{1b}[K" } else { "" }}\n")?
 }
 
-priv fn Pantalla.barra(p: iclean.pantalla.Pantalla) -> str { p.con("38;2;220;31;58", "▀".repeat(ANCHO)) }
+pub fn Pantalla.barra(p: iclean.pantalla.Pantalla) -> str { p.con("38;2;220;31;58", "▀".repeat(ANCHO)) }
 
 /// El logo, con la gota en rojo.
 pub fn Pantalla.logo(p: iclean.pantalla.Pantalla) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -49,4 +68,61 @@ pub fn Pantalla.titulo(p: iclean.pantalla.Pantalla, t: str) needs { std.sys.Stdi
 pub fn Pantalla.dato(p: iclean.pantalla.Pantalla, etiqueta: str, t: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let falta = if etiqueta.len() < 10 { 10 - etiqueta.len() } else { 1 }
     p.decir("${p.rojo(etiqueta)}${" ".repeat(falta)}${t}")?
+}
+
+/// Una página nueva del menú.
+pub fn Pantalla.pagina(p: iclean.pantalla.Pantalla, t: str, que: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    p.limpiar()?
+    p.decir("")?
+    p.decir("${p.rojo("▄")} ${p.fuerte("iclean")}  ${p.gris("/")}  ${p.fuerte(t)}")?
+    p.decir(p.barra())?
+    p.decir(p.gris(que))?
+    p.decir("")?
+}
+
+pub fn Pantalla.opcion(p: iclean.pantalla.Pantalla, n: str, t: str, que: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    p.decir("${p.rojo(n)}  ${p.fuerte(t)}${" ".repeat(15 - std.num.min(t.len(), 14))}${p.gris(que)}")?
+}
+
+pub fn Pantalla.pedir(p: iclean.pantalla.Pantalla, t: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("  ${p.rojo(">")} ${if t.is_empty() { "" } else { "${t} " }}")?
+}
+
+pub fn Pantalla.aviso(p: iclean.pantalla.Pantalla, t: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    p.decir("${p.rojo("!")} ${t}")?
+}
+
+priv const BARRA: u64 = 30
+
+/// Una barra a escala: `n` de `total`. Algo que no es cero siempre se ve.
+priv fn Pantalla.escala(p: iclean.pantalla.Pantalla, n: u64, total: u64) -> str {
+    let largo = if n == 0 || total == 0 { 0 } else { std.num.max(1, std.num.min(n, total) * BARRA / total) }
+    "${p.con("38;2;220;31;58", "█".repeat(largo))}${p.con("38;2;58;58;58", "░".repeat(BARRA - largo))}"
+}
+
+pub fn Pantalla.medida(p: iclean.pantalla.Pantalla, t: str, n: u64, total: u64, que: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let cifra = "${n}"
+    p.decir("${t}${" ".repeat(12 - std.num.min(t.len(), 11))}${p.escala(n, total)}  ${p.fuerte(cifra)}${" ".repeat(9 - std.num.min(cifra.len(), 8))}${p.gris(que)}")?
+}
+
+/// Cómo va, siempre sobre el mismo renglón.
+pub fn Pantalla.avance(p: iclean.pantalla.Pantalla, t: str, n: u64, total: u64, que: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let fin = if p.entera { "\u{1b}[K" } else { "\n" }
+    std.sys.Stdio.write_out("${if p.entera { "\r" } else { "" }}  ${t}${" ".repeat(12 - std.num.min(t.len(), 11))}${p.escala(n, total)}  ${p.fuerte("${n} / ${total}")}  ${p.gris(que)}${fin}")?
+}
+
+/// Bytes para leer de un vistazo: `2.04 GB`.
+pub fn legible(bytes: u64) -> str {
+    let div: u64 = if bytes >= 1_000_000_000 { 1_000_000_000 } else if bytes >= 1_000_000 { 1_000_000 } else { 1_000 }
+    let unidad = if div == 1_000_000_000 { "GB" } else if div == 1_000_000 { "MB" } else { "KB" }
+    let cent = bytes / (div / 100)
+    let cero = if cent % 100 < 10 { "0" } else { "" }
+    "${cent / 100}.${cero}${cent % 100} ${unidad}"
+}
+
+/// Cuántas letras ocupa `t`: una eñe es una sola aunque pese dos bytes.
+pub fn letras(t: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..t.len() { if t.byte(i) & 0xC0 != 0x80 { n += 1 } }
+    n
 }

@@ -1,0 +1,53 @@
+namespace iclean.sobra_tests
+
+priv fn poner(ruta: str, t: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write(ruta, std.bytes.of_str(t))? }
+
+test "solo sobra el original que tiene su copia igual en el destino" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        std.sys.Fs.make_dir_all("/a")?
+        poner("/a/x.jpg", "arena")?
+        poner("/a/igual.jpg", "arena")?
+        poner("/a/y.jpg", "nieve y sol")?
+        let ix = iclean.indice.vacio()
+        let a = iclean.copia.analizar(mut ix, ["/a"], "/todo")?
+        for t in iclean.sobra.tramos(a.plan, 1, 1_000) { assert iclean.copia.copiar(mut ix, t, "/todo")?.fallidos.is_empty() }
+        assert iclean.sobra.de_la_persona("/a").len() == 3
+        assert iclean.sobra.copia_de(ix, "/a/x.jpg", 5, "/todo") is .Some(_)
+        assert iclean.sobra.copia_de(ix, "/a/igual.jpg", 5, "/todo") is .Some(_)
+        assert iclean.sobra.copia_de(ix, "/a/y.jpg", 11, "/todo") is .Some(_)
+        // La copia se daño con el mismo tamaño: el original se queda.
+        poner("/todo/y.jpg", "nieve y luz")?
+        assert iclean.sobra.copia_de(ix, "/a/y.jpg", 11, "/todo") is .None
+        // El original cambió después de copiarlo.
+        poner("/a/x.jpg", "ARENA")?
+        assert iclean.sobra.copia_de(ix, "/a/x.jpg", 5, "/todo") is .None
+    }
+}
+
+test "lo que ya estaba en el destino de antes tambien cuenta como copia" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        std.sys.Fs.make_dir_all("/a")?
+        std.sys.Fs.make_dir_all("/todo")?
+        poner("/a/x.jpg", "arena")?
+        poner("/todo/vieja.jpg", "arena")?
+        let ix = iclean.indice.vacio()
+        let a = iclean.copia.analizar(mut ix, ["/a"], "/todo")?
+        assert a.plan.copiar.is_empty()
+        assert (iclean.sobra.copia_de(ix, "/a/x.jpg", 5, "/todo") ?? "").replace("\\", "/") == "/todo/vieja.jpg"
+    }
+}
+
+test "de los duplicados queda uno, y nunca se elige algo que no es foto ni video" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        std.sys.Fs.make_dir_all("/f")?
+        for n in ["/f/p (1).jpg", "/f/p.jpg", "/f/copia de p.jpg", "/f/a.dll", "/f/b.dll"] { poner(n, "arena")? }
+        let p = iclean.sobra.pares(iclean.disco.buscar_duplicados("/f").grupos)
+        assert p.len() == 2
+        for x in p { assert x.queda.replace("\\", "/") == "/f/p.jpg" && x.sobra != x.queda && iclean.sobra.se_puede_ir(x) }
+        poner("/f/p.jpg", "otra!")?
+        assert !iclean.sobra.se_puede_ir(p[0])
+        std.sys.Fs.remove("/f/p.jpg")?
+        assert !iclean.sobra.se_puede_ir(p[0])
+        assert !iclean.sobra.se_puede_ir(iclean.sobra.Par { queda: "/f/a.dll", sobra: "/f/a.dll", tamano: 5 })
+    }
+}

@@ -1,0 +1,398 @@
+/// `iclean` sin nada más: un menú en la misma terminal. Todo se analiza, se muestra y se pregunta
+/// antes de tocar un archivo.
+namespace iclean.menu
+
+/// La persona cerró la entrada: no hay a quién preguntarle.
+pub struct Fin {}
+
+priv enum Modo { Copiar, Mover }
+
+/// Cada cuánto se cuenta cómo va.
+priv const ARCHIVOS: u64 = 100
+priv const BYTES: u64 = 536_870_912
+
+/// Lo que se escribió y todavía no se usó.
+pub struct Teclado { priv resto: str = "" }
+
+priv fn Teclado.linea(mut t: iclean.menu.Teclado) -> str needs { std.sys.Stdio } fails { std.sys.IoError, iclean.menu.Fin } {
+    while !t.resto.contains("\n") {
+        let b = std.bytes.Bytes.new()
+        if std.sys.Stdio.read_in(mut b)? == 0 {
+            if t.resto.is_empty() { fail iclean.menu.Fin {} }
+            t.resto = "${t.resto}\n"
+        } else {
+            t.resto = "${t.resto}${(move b).into_str_lossy()}"
+        }
+    }
+    let i = t.resto.find("\n") ?? 0
+    let l = t.resto[0..i].clone()
+    t.resto = t.resto[i + 1..t.resto.len()].clone()
+    l.trim().clone()
+}
+
+/// Lo arrastrado a la terminal: varias rutas entre comillas, o una sola sin ellas.
+pub fn rutas(linea: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if !linea.contains("\"") {
+        if !linea.is_empty() { out.push(linea.clone()) }
+        return out
+    }
+    let adentro = false
+    for parte in linea.split("\"") {
+        if adentro && !parte.is_empty() { out.push(parte.clone()) }
+        adentro = !adentro
+    }
+    out
+}
+
+priv fn completa(ruta: str) -> bool { ruta.starts_with("\\\\") || (ruta.len() > 2 && ruta.byte(1) == ':') }
+
+priv fn existe(ruta: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(ruta) catch { std.sys.IoError { .. } => false } }
+
+priv fn es_carpeta(ruta: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.stat(ruta) { .Ok(s) => s.kind is .Dir, .Err(_) => false }
+}
+
+priv fn hay_drive() -> bool needs { std.sys.Fs, std.sys.Env } { (try iclean.conexion.abrir()) is .Ok(_) }
+
+/// Descomprime al lado del ZIP y devuelve la carpeta. Si ya estaba descomprimido, usa esa.
+priv fn abrir_zip(zip: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let carpeta = zip[0..zip.len() - 4].clone()
+    if es_carpeta(carpeta) { return .Some(carpeta) }
+    let parte = "${carpeta}.unzipping"
+    if (try std.sys.Fs.make_dir_all(parte)) is .Err(_) { return .None }
+    let cmd = std.sys.command("C:\\Windows\\System32\\tar.exe")
+    cmd.args = ["-xf", zip.clone(), "-C", parte.clone()]
+    let bien: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    if bien is .None { return .None }
+    if (try std.sys.Fs.rename(parte, carpeta)) is .Err(_) { return .None }
+    .Some(carpeta)
+}
+
+priv fn seguro(p: iclean.pantalla.Pantalla, mut t: iclean.menu.Teclado, pregunta: str, palabra: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError, iclean.menu.Fin } {
+    p.decir("")?
+    p.pedir("${pregunta} Type ${palabra} to continue, or Enter to cancel:")?
+    t.linea()?.lower() == palabra
+}
+
+priv fn volver(p: iclean.pantalla.Pantalla, mut t: iclean.menu.Teclado) needs { std.sys.Stdio } fails { std.sys.IoError, iclean.menu.Fin } {
+    p.decir("")?
+    p.pedir("Enter to go back:")?
+    let _ = t.linea()?
+}
+
+priv fn elegir_origenes(p: iclean.pantalla.Pantalla, mut t: iclean.menu.Teclado, m: Modo) -> Vec<str> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { std.sys.IoError, iclean.menu.Fin } {
+    let de: Vec<str> = []
+    p.decir("Drag a folder here and press Enter. Add as many as you want.")?
+    p.decir(p.gris(if m is .Copiar { "Also accepted: a .zip file, or the word drive for Google Drive." } else { "Folders on this PC or an external disk." }))?
+    p.decir(p.gris("Press Enter on an empty line when the list is complete."))?
+    p.decir("")?
+    loop {
+        p.pedir("from ${de.len() + 1}:")?
+        let l = t.linea()?
+        if l.is_empty() { break }
+        for r in rutas(l) {
+            let baja = r.lower()
+            if baja == "drive" || baja == "drive:" {
+                if m is .Mover {
+                    p.aviso("iclean can only read Google Drive, so it can copy from it but not move")?
+                } else if !hay_drive() {
+                    p.aviso("Google Drive is not connected yet. Option 4 in the menu")?
+                } else if !de.contains("drive:") { de.push("drive:") }
+            } else if !completa(r) || !existe(r) {
+                p.aviso("not found: ${r}")?
+            } else if baja.ends_with(".zip") && !es_carpeta(r) {
+                if m is .Mover { p.aviso("a .zip can be copied, not moved")? } else {
+                    p.decir(p.gris("unzipping next to the file..."))?
+                    match abrir_zip(r) {
+                        .Some(c) => { if !de.contains(c) { de.push(c.clone()) } }
+                        .None => p.aviso("could not unzip it: ${r}")?
+                    }
+                }
+            } else if !es_carpeta(r) {
+                p.aviso("that is a file, not a folder: ${r}")?
+            } else if !de.contains(r) { de.push(r.clone()) }
+        }
+    }
+    de
+}
+
+priv fn elegir_destino(p: iclean.pantalla.Pantalla, mut t: iclean.menu.Teclado) -> str needs { std.sys.Stdio } fails { std.sys.IoError, iclean.menu.Fin } {
+    loop {
+        p.pedir("into:")?
+        let r = rutas(t.linea()?)
+        if r.is_empty() { return "" }
+        if completa(r[0]) { return r[0].clone() }
+        p.aviso("write the full path, for example D:\\Photos. It is created if it doesn't exist")?
+    }
+    ""
+}
+
+/// El dibujo de qué va a dónde.
+priv fn dibujo(p: iclean.pantalla.Pantalla, de: [str], a: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let ancho: u64 = 0
+    for d in de { ancho = std.num.max(ancho, iclean.pantalla.letras(if d == "drive:" { "Google Drive" } else { d })) }
+    ancho = std.num.min(ancho, 60)
+    p.decir("")?
+    for i in 0..de.len() {
+        let nombre = if de[i] == "drive:" { "Google Drive" } else { de[i].clone() }
+        let largo = iclean.pantalla.letras(nombre)
+        let falta = if largo < ancho { ancho - largo } else { 0 }
+        let union = if de.len() == 1 { "───" } else if i == 0 { "─┐ " } else if i + 1 == de.len() { "─┘ " } else { "─┤ " }
+        let flecha = if de.len() == 1 { "▶  ${p.fuerte(a)}" } else { "" }
+        p.decir("${p.rojo("■")} ${nombre}${" ".repeat(falta)} ${p.rojo("${union}${flecha}")}")?
+    }
+    if de.len() > 1 { p.decir("${" ".repeat(ancho + 4)}${p.rojo("└──▶")}  ${p.fuerte(a)}")? }
+    p.decir("")?
+}
+
+priv fn mb_por_s(bytes: u64, ms: u64) -> u64 { bytes / (std.num.max(ms, 1) * 1000) }
+
+priv fn llevar(p: iclean.pantalla.Pantalla, mut t: iclean.menu.Teclado, m: Modo) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process, std.tasks.Tasks, iclean.red.Red } fails { std.sys.IoError, iclean.menu.Fin, std.Malformed, std.json.Bad, iclean.conexion.Problema, iclean.nube.FalloDrive } {
+    let mover = m is .Mover
+    p.pagina(if mover { "MOVE" } else { "COPY" }, if mover { "gather photos into one folder, then remove the originals" } else { "gather photos into one folder. the originals stay" })?
+    let de = elegir_origenes(p, mut t, m)?
+    if de.is_empty() { return }
+    p.decir("")?
+    let destino = elegir_destino(p, mut t)?
+    if destino.is_empty() { return }
+    p.pagina(if mover { "MOVE" } else { "COPY" }, "nothing has been touched yet")?
+    dibujo(p, de, destino)?
+    p.decir(p.gris("comparing..."))?
+    let carpetas: Vec<str> = []
+    for d in de { if d != "drive:" { carpetas.push(d.clone()) } }
+    let ix = iclean.disco.abrir_huellas(destino)
+    let a = iclean.copia.analizar(mut ix, carpetas, destino) catch {
+        iclean.copia.Encimadas { origen, destino } => {
+            p.aviso("one folder is inside the other: ${origen} and ${destino}")?
+            volver(p, mut t)?
+            return
+        }
+    }
+    let ix5 = iclean.indice.vacio()
+    let nube = iclean.bajada.Analisis { plan: iclean.plan.Plan { copiar: [], ya_estan: 0, repetidas: 0, bytes: 0 }, archivos: 0, ilegibles: 0 }
+    let s: Option<iclean.sesion.Sesion> = .None
+    if de.contains("drive:") {
+        ix5 = iclean.disco.abrir_indice(destino)?
+        let sesion = iclean.conexion.abrir()?
+        nube = iclean.bajada.analizar(mut ix5, iclean.nube.listar(sesion.token()?, true)?, a.hay, a.plan.copiar)
+        s = .Some(sesion)
+    }
+    let total = a.archivos + nube.archivos
+    let nuevos = a.plan.copiar.len() + nube.plan.copiar.len()
+    let bytes = a.plan.bytes + nube.plan.bytes
+    p.decir("")?
+    p.medida("found", total, total, "")?
+    p.medida("to copy", nuevos, total, iclean.pantalla.legible(bytes))?
+    p.medida("repeated", a.plan.repetidas + nube.plan.repetidas, total, "copied only once")?
+    p.medida("already in", a.plan.ya_estan + nube.plan.ya_estan, total, "nothing to do")?
+    if a.ilegibles + nube.ilegibles > 0 { p.aviso("${a.ilegibles + nube.ilegibles} could not be read, so they are not included")? }
+    if total == 0 || (nuevos == 0 && !mover) {
+        p.decir("")?
+        p.decir(p.fuerte("Nothing to copy."))?
+        volver(p, mut t)?
+        return
+    }
+    if mover {
+        p.decir("")?
+        p.decir("After copying, each original goes to the Recycle Bin, only if its copy")?
+        p.decir("is read back and matches. USB sticks have no Recycle Bin: there it's permanent.")?
+    }
+    if !seguro(p, mut t, if mover { "Move them?" } else { "Copy them?" }, if mover { "move" } else { "yes" })? { return }
+    p.decir("")?
+    let reloj = std.time.Timer.start()
+    let hechos: u64 = 0
+    let van: u64 = 0
+    let fallidos: Vec<str> = []
+    for x in iclean.sobra.tramos(a.plan, ARCHIVOS, BYTES) {
+        p.avance("copying", hechos, nuevos, "${mb_por_s(van, reloj.elapsed_ms())} MB/s")?
+        let r = iclean.copia.copiar(mut ix, x, destino)?
+        hechos += r.copiados
+        van += r.bytes
+        for f in r.fallidos { fallidos.push(f.clone()) }
+    }
+    if s is .Some(sesion) {
+        let viva = sesion.clone()
+        for x in iclean.sobra.tramos(nube.plan, 40, 134_217_728) {
+            p.avance("downloading", hechos, nuevos, "${mb_por_s(van, reloj.elapsed_ms())} MB/s")?
+            let r = iclean.bajada.bajar(mut ix5, x, destino, mut viva)?
+            hechos += r.copiados
+            van += r.bytes
+            for f in r.fallidos { fallidos.push(f.clone()) }
+        }
+    }
+    if nuevos > 0 {
+        p.avance("copied", hechos, nuevos, iclean.pantalla.legible(van))?
+        p.decir("")?
+    }
+    for i in 0..std.num.min(fallidos.len(), 10) { p.aviso("could not copy: ${fallidos[i]}")? }
+    if fallidos.len() > 10 { p.aviso("and ${fallidos.len() - 10} more")? }
+    if !fallidos.is_empty() { p.decir("Run the same thing again: it continues with what is missing.")? }
+    if mover {
+        let originales: Vec<iclean.disco.Entrada> = []
+        for c in carpetas { for e in iclean.sobra.de_la_persona(c) { originales.push(e.clone()) } }
+        let idos: u64 = 0
+        let i: u64 = 0
+        while i < originales.len() {
+            p.avance("removing", i, originales.len(), "originals")?
+            let tanda: Vec<str> = []
+            let hasta = std.num.min(i + ARCHIVOS, originales.len())
+            for k in i..hasta {
+                let e = originales[k].clone()
+                if iclean.sobra.copia_de(ix, e.ruta, e.tamano, destino) is .Some(_) { tanda.push(e.ruta) }
+            }
+            idos += iclean.papelera.tirar(tanda)?
+            i = hasta
+        }
+        p.avance("removed", idos, originales.len(), "originals")?
+        p.decir("")?
+        if idos < originales.len() { p.aviso("${originales.len() - idos} originals stayed where they were: no matching copy, or Windows did not allow it")? }
+    }
+    p.decir("")?
+    p.decir(p.fuerte(if fallidos.is_empty() { "Done." } else { "Finished, with files missing." }))?
+    p.dato("in", destino)?
+    volver(p, mut t)?
+}
+
+priv fn repetidos(p: iclean.pantalla.Pantalla, mut t: iclean.menu.Teclado) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError, iclean.menu.Fin } {
+    p.pagina("DUPLICATES", "find identical photos and videos in one folder")?
+    p.decir("Drag the folder here and press Enter.")?
+    p.decir("")?
+    p.pedir("folder:")?
+    let r = rutas(t.linea()?)
+    if r.is_empty() { return }
+    let carpeta = r[0].clone()
+    if !completa(carpeta) || !es_carpeta(carpeta) {
+        p.aviso("folder not found: ${carpeta}")?
+        volver(p, mut t)?
+        return
+    }
+    p.pagina("DUPLICATES", carpeta)?
+    p.decir(p.gris("reading and comparing..."))?
+    let fotos: u64 = 0
+    let videos: u64 = 0
+    for e in iclean.disco.recorrer(carpeta).archivos {
+        let c = iclean.categoria.de(e.ruta)
+        if c == "Fotos" { fotos += 1 } else if c == "Videos" { videos += 1 }
+    }
+    let d = iclean.disco.buscar_duplicados(carpeta)
+    let sobran = iclean.sobra.pares(d.grupos)
+    let de_fotos: u64 = 0
+    let bytes: u64 = 0
+    for x in sobran {
+        bytes += x.tamano
+        if iclean.categoria.de(x.sobra) == "Fotos" { de_fotos += 1 }
+    }
+    let total = fotos + videos
+    p.decir("")?
+    p.medida("photos", fotos, total, "${de_fotos} duplicated")?
+    p.medida("videos", videos, total, "${sobran.len() - de_fotos} duplicated")?
+    p.medida("extra", sobran.len(), total, "${iclean.pantalla.legible(bytes)} to recover")?
+    if d.ilegibles > 0 { p.aviso("${d.ilegibles} could not be read, so they were not compared")? }
+    p.decir("")?
+    if sobran.is_empty() {
+        p.decir(p.fuerte("No duplicates."))?
+        volver(p, mut t)?
+        return
+    }
+    p.decir(p.gris("the largest ones:"))?
+    for i in 0..std.num.min(sobran.len(), 5) {
+        p.dato("keep", sobran[i].queda)?
+        p.dato("remove", "${sobran[i].sobra}  ${p.gris(iclean.pantalla.legible(sobran[i].tamano))}")?
+    }
+    if sobran.len() > 5 { p.decir(p.gris("and ${sobran.len() - 5} more"))? }
+    p.decir("")?
+    p.decir("One copy of each always stays. The rest goes to the Recycle Bin.")?
+    p.decir("USB sticks have no Recycle Bin: there it's permanent.")?
+    if !seguro(p, mut t, if sobran.len() == 1 { "Delete it?" } else { "Delete ${sobran.len()} duplicates?" }, "delete")? { return }
+    p.decir("")?
+    let idos: u64 = 0
+    let libre: u64 = 0
+    let i: u64 = 0
+    while i < sobran.len() {
+        p.avance("deleting", i, sobran.len(), "")?
+        let hasta = std.num.min(i + ARCHIVOS, sobran.len())
+        let tanda: Vec<str> = []
+        for k in i..hasta { if iclean.sobra.se_puede_ir(sobran[k]) { tanda.push(sobran[k].sobra.clone()) } }
+        let _ = iclean.papelera.tirar(tanda)?
+        for k in i..hasta {
+            if !existe(sobran[k].sobra) {
+                idos += 1
+                libre += sobran[k].tamano
+            }
+        }
+        i = hasta
+    }
+    p.avance("deleted", idos, sobran.len(), iclean.pantalla.legible(libre))?
+    p.decir("")?
+    if idos < sobran.len() { p.aviso("${sobran.len() - idos} stayed: they changed, or Windows did not allow it")? }
+    p.decir("")?
+    p.decir(p.fuerte("Done."))?
+    p.decir(p.gris("the space is free once you empty the Recycle Bin"))?
+    volver(p, mut t)?
+}
+
+priv fn drive(p: iclean.pantalla.Pantalla, mut t: iclean.menu.Teclado) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Random, std.tasks.Tasks, iclean.red.Red } fails { std.sys.IoError, iclean.menu.Fin, iclean.conexion.Problema, iclean.nube.FalloDrive } {
+    p.pagina("GOOGLE DRIVE", "read only. iclean can't change or delete anything in it")?
+    if hay_drive() {
+        p.decir(p.fuerte("Connected."))?
+        p.decir("Choose Copy and write drive as one of the sources.")?
+        p.decir("")?
+        p.pedir("Enter to go back, or type reconnect:")?
+        if t.linea()?.lower() != "reconnect" { return }
+        p.decir("")?
+    }
+    p.decir("Drag your Google client file (client_secret...json) here and press Enter.")?
+    p.decir("")?
+    p.pedir("file:")?
+    let r = rutas(t.linea()?)
+    if r.is_empty() { return }
+    p.decir("")?
+    iclean.conexion.conectar(r[0], true, p)?
+    p.decir(p.fuerte("Connected."))?
+    volver(p, mut t)?
+}
+
+/// El menú, hasta que la persona sale.
+pub fn abrir() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.tasks.Tasks, iclean.red.Red, std.os.Libc } fails { std.sys.IoError } {
+    let p = iclean.pantalla.abrir_entera()
+    let t = iclean.menu.Teclado {}
+    loop {
+        p.limpiar()?
+        p.logo()?
+        p.decir(p.gris("every photo. once."))?
+        p.decir(p.barra())?
+        p.decir("")?
+        p.opcion("1", "Copy", "folders, a .zip or Google Drive into one folder, no repeats")?
+        p.opcion("2", "Duplicates", "find identical photos and videos, and delete the extras")?
+        p.opcion("3", "Move", "same as copy, then remove the originals")?
+        p.opcion("4", "Google Drive", if hay_drive() { "connected" } else { "not connected" })?
+        p.opcion("q", "Quit", "")?
+        p.decir("")?
+        p.pedir("")?
+        let motivo = try {
+            match t.linea()?.lower() {
+                "1" => llevar(p, mut t, .Copiar)?
+                "2" => repetidos(p, mut t)?
+                "3" => llevar(p, mut t, .Mover)?
+                "4" => drive(p, mut t)?
+                "q" => break
+                _ => ()
+            }
+            ""
+        } catch {
+            iclean.menu.Fin {} => break
+            iclean.conexion.Problema { motivo } => motivo
+            iclean.nube.FalloDrive { motivo } => "Google Drive: ${motivo}"
+            std.sys.IoError { .. } => "Windows did not allow it, or the disk was disconnected"
+            _ => "the saved index in _Registro is damaged"
+        }
+        if !motivo.is_empty() {
+            p.decir("")?
+            p.aviso(motivo)?
+            let sigue: Option<()> = try volver(p, mut t)
+            if sigue is .None { break }
+        }
+    }
+    p.cerrar()?
+}

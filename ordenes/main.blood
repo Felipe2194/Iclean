@@ -1,10 +1,11 @@
-/// `iclean`: la línea de órdenes. Ninguna orden borra ni reemplaza archivos.
+/// `iclean`: sin nada más abre el menú; con una orden, la hace y termina. Ninguna orden borra ni
+/// reemplaza archivos: eso solo se puede desde el menú, donde se confirma escribiéndolo.
 namespace iclean.ordenes
 
 /// Los grupos que se listan; el total de lo recuperable cuenta todos.
 priv const MAX_GRUPOS: u64 = 200
 
-priv const AYUDA: str = "usage:\n  iclean dupes FOLDER                     find exact duplicates; changes nothing\n  iclean plan SOURCE [MORE..] DESTINATION  show what would be copied; writes nothing\n  iclean copy SOURCE [MORE..] DESTINATION  merge the sources into DESTINATION, one copy of each file\n  iclean connect drive CLIENT.json         ask Google for read-only access, in your browser\n                                           (add --no-browser to get an address instead)\n  iclean disconnect drive                  forget that access on this PC\n\n  SOURCE is a folder, or drive: for your photos and videos in Google Drive\n\n  iclean index LIBRARY [MORE..]           update _Registro/index.json\n"
+priv const AYUDA: str = "usage:\n  iclean                                   open the menu\n  iclean dupes FOLDER                     find exact duplicates; changes nothing\n  iclean plan SOURCE [MORE..] DESTINATION  show what would be copied; writes nothing\n  iclean copy SOURCE [MORE..] DESTINATION  merge the sources into DESTINATION, one copy of each file\n  iclean connect drive CLIENT.json         ask Google for read-only access, in your browser\n                                           (add --no-browser to get an address instead)\n  iclean disconnect drive                  forget that access on this PC\n\n  SOURCE is a folder, or drive: for your photos and videos in Google Drive\n\n  iclean index LIBRARY [MORE..]           update _Registro/index.json\n"
 
 /// Cómo se nombra a Google Drive donde iría una carpeta.
 priv const DRIVE: str = "drive:"
@@ -120,6 +121,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Cloc
     let args = std.os.args()
     let orden = args.get_cloned(0) ?? ""
     let carpeta = args.get_cloned(1) ?? ""
+    if orden.is_empty() {
+        provide { std.tasks.PoolTasks, iclean.red.ConCurl } { iclean.menu.abrir()? }
+        return 0
+    }
     if carpeta.is_empty() {
         std.sys.Stdio.write_out(AYUDA)?
         return 2

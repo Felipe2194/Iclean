@@ -1,0 +1,25 @@
+/// La Papelera de Windows. Blood no la trae, así que se la pide a PowerShell, que viene con Windows.
+namespace iclean.papelera
+
+priv const GUION: str = "Add-Type -AssemblyName Microsoft.VisualBasic; foreach ($$f in [IO.File]::ReadAllLines($$args[0])) { if ($$f) { try { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($$f, 'OnlyErrorDialogs', 'SendToRecycleBin') } catch {} } }"
+
+/// Manda `rutas` a la Papelera y devuelve cuántas ya no están en su lugar.
+pub fn tirar(rutas: [str]) -> u64 needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    if rutas.is_empty() { return 0 }
+    let base = iclean.disco.unir(std.sys.Env.var("LOCALAPPDATA") ?? ".", "Iclean")
+    std.sys.Fs.make_dir_all(base)?
+    let lista = iclean.disco.unir(base, "recycle.txt")
+    let guion = iclean.disco.unir(base, "recycle.ps1")
+    let texto = ""
+    for r in rutas { texto = "${texto}${r}\n" }
+    std.sys.Fs.write_atomic(lista, texto)?
+    std.sys.Fs.write_atomic(guion, GUION)?
+    let cmd = std.sys.command("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+    cmd.args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", guion.clone(), lista.clone()]
+    let _: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let _ = (try std.sys.Fs.remove(lista)).ok()
+    let _ = (try std.sys.Fs.remove(guion)).ok()
+    let n: u64 = 0
+    for r in rutas { if !(std.sys.Fs.exists(r) catch { std.sys.IoError { .. } => true }) { n += 1 } }
+    n
+}

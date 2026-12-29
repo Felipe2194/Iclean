@@ -1,0 +1,89 @@
+/// Qué originales están de más porque hay otra copia igual. Es lo que se exige antes de mandar algo
+/// a la Papelera: se relee en ese momento, y ante cualquier duda el archivo se queda. No borra nada.
+namespace iclean.sobra
+
+/// Un duplicado y la copia que se conserva.
+pub struct Par { pub queda: str, pub sobra: str, pub tamano: u64 }
+
+/// Si dos rutas llevan al mismo archivo, por un enlace o una carpeta vista con dos nombres. Borrar
+/// una borraría la única copia.
+priv fn es_el_mismo(a: std.sys.Stat, b: std.sys.Stat) -> bool {
+    a.inode == b.inode && a.inode_hi == b.inode_hi && a.dev == b.dev
+}
+
+priv fn iguales(sobra: str, queda: str, huella: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let a = std.sys.Fs.stat(sobra)?
+    let b = std.sys.Fs.stat(queda)?
+    if a.len != b.len || es_el_mismo(a, b) { return false }
+    iclean.disco.huella(queda, .Blake3)? == huella
+}
+
+/// Relee los dos archivos y dice si `par.sobra` se puede ir.
+pub fn se_puede_ir(par: iclean.sobra.Par) -> bool needs { std.sys.Fs } {
+    let leida: Option<str> = try iclean.disco.huella(par.sobra, .Blake3)
+    if leida is .Some(h) {
+        let r: Option<bool> = try iguales(par.sobra, par.queda, h)
+        return r ?? false
+    }
+    false
+}
+
+/// La copia de `ruta` que hay en `destino`, después de releer las dos, o `.None` si no hay.
+pub fn copia_de(ix: iclean.indice.Indice, ruta: str, tamano: u64, destino: str) -> Option<str> needs { std.sys.Fs } {
+    let leida: Option<str> = try iclean.disco.huella(ruta, .Blake3)
+    if leida is .Some(h) {
+        for c in ix.candidatas(h, tamano) {
+            if iclean.copia.se_enciman(c, destino) {
+                let igual: Option<bool> = try iguales(ruta, c, h)
+                if igual ?? false { return .Some(c.clone()) }
+            }
+        }
+    }
+    .None
+}
+
+pub fn es_foto_o_video(ruta: str) -> bool {
+    let c = iclean.categoria.de(ruta)
+    c == "Fotos" || c == "Videos"
+}
+
+/// De cada grupo de fotos o videos iguales queda el de ruta más corta, que suele ser el original y
+/// no el `foto (1).jpg`.
+pub fn pares(grupos: [iclean.duplicados.Grupo]) -> Vec<iclean.sobra.Par> {
+    let out: Vec<iclean.sobra.Par> = []
+    for g in grupos {
+        let rutas: Vec<str> = []
+        for r in g.rutas { if es_foto_o_video(r) { rutas.push(r.clone()) } }
+        if rutas.len() > 1 {
+            rutas.sort_by { a, b => if a.len() == b.len() { a.cmp(b) } else { a.len().cmp(b.len()) } }
+            for i in 1..rutas.len() { out.push(iclean.sobra.Par { queda: rutas[0].clone(), sobra: rutas[i].clone(), tamano: g.tamano }) }
+        }
+    }
+    out
+}
+
+/// Los archivos de `origen` que una mudanza se lleva: todos menos el registro y las copias a medias.
+pub fn de_la_persona(origen: str) -> Vec<iclean.disco.Entrada> needs { std.sys.Fs } {
+    let out: Vec<iclean.disco.Entrada> = []
+    let registro = iclean.disco.registro(origen)
+    for a in iclean.disco.recorrer(origen).archivos {
+        if !a.ruta.ends_with(iclean.copia.PARTE) && !iclean.copia.se_enciman(a.ruta, registro) { out.push(a.clone()) }
+    }
+    out
+}
+
+/// Parte un plan en tramos, para poder contar cómo va entre uno y otro.
+pub fn tramos(p: iclean.plan.Plan, archivos: u64, bytes: u64) -> Vec<iclean.plan.Plan> {
+    let out: Vec<iclean.plan.Plan> = []
+    let t = iclean.plan.Plan { copiar: [], ya_estan: 0, repetidas: 0, bytes: 0 }
+    for c in p.copiar {
+        t.copiar.push(c.clone())
+        t.bytes += c.desde.tamano
+        if t.copiar.len() >= archivos || t.bytes >= bytes {
+            out.push(t)
+            t = iclean.plan.Plan { copiar: [], ya_estan: 0, repetidas: 0, bytes: 0 }
+        }
+    }
+    if !t.copiar.is_empty() { out.push(t) }
+    out
+}
