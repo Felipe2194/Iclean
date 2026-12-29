@@ -67,6 +67,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Cloc
                 let r = iclean.copia.copiar(mut ix, a.plan, destino)?
                 for f in r.fallidos { std.sys.Stdio.eprintln("no se pudo copiar: ${f}") }
                 std.sys.Stdio.write_out("copiados=${r.copiados} bytes=${r.bytes} fallidos=${r.fallidos.len()} ms=${reloj.elapsed_ms()}\n")?
+                let t = r.tiempos
+                std.sys.Stdio.write_out("etapas_ms leer=${t.leer / 1_000_000} huella=${t.huella / 1_000_000} escribir=${t.escribir / 1_000_000} releer=${t.releer / 1_000_000} asentar=${t.asentar / 1_000_000}\n")?
                 if r.fallidos.is_empty() { 0 } else { 1 }
             }
             _ => {

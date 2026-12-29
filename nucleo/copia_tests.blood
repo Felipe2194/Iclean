@@ -9,7 +9,7 @@ priv fn sembrar() needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 test "junta cuatro carpetas sin repetir, no toca los origenes y la segunda vez no copia nada" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         sembrar()?
         let de = ["/a", "/b", "/c", "/d"]
         let ix = iclean.indice.vacio()
@@ -29,7 +29,7 @@ test "junta cuatro carpetas sin repetir, no toca los origenes y la segunda vez n
 }
 
 test "no reemplaza un archivo que aparecio en el destino" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
         sembrar()?
         let ix = iclean.indice.vacio()
         let a = iclean.copia.analizar(mut ix, ["/d"], "/todo")?
