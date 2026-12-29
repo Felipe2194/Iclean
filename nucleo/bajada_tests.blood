@@ -10,8 +10,11 @@ priv layer DriveFalso: iclean.red.Red needs { std.sys.Fs } {
         let out: Vec<u64> = []
         for b in bajadas {
             let id = b.destino.split(".").get_cloned(0) ?? ""
+            // "corte" llega por la mitad la primera vez, como cuando se cae la conexión.
+            let entero = id != "corte" || (std.sys.Fs.exists("/ya-se-corto") ?? false)
+            if !entero { let _ = try std.sys.write_text("/ya-se-corto", "") }
             if token != "T" || id == "falta" { out.push(404) } else {
-                let _ = try std.sys.write_text(iclean.disco.unir(carpeta, b.destino), if id == "rota" { "xxxxx" } else { "foto ${id}" })
+                let _ = try std.sys.write_text(iclean.disco.unir(carpeta, b.destino), if id == "rota" { "xxxxx" } else if !entero { "foto" } else { "foto ${id}" })
                 out.push(200)
             }
         }
@@ -88,5 +91,16 @@ test "solo pide permiso para leer y guarda lo que da Google" {
     assert par.0 == "c" && par.1 == "s"
     provide { std.sys.MemFs, DriveFalso } {
         assert iclean.sesion.terminar("c", "s", 5000, "secreto", "codigo")?.refresh_token == "R"
+    }
+}
+
+test "si se corta la conexion lo vuelve a pedir solo" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, DriveFalso } {
+        let ix = iclean.indice.vacio()
+        let d = iclean.bajada.analizar(mut ix, [f("corte", "v.jpg", "foto corte")], [], [])
+        let s = sesion()
+        let r = iclean.bajada.bajar(mut ix, d.plan, "/todo", mut s)?
+        assert std.sys.Fs.exists("/ya-se-corto")? && r.copiados == 1 && r.fallidos.is_empty()
+        assert std.sys.Fs.read_text("/todo/v.jpg")? == "foto corte"
     }
 }

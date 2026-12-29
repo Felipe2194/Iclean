@@ -69,39 +69,52 @@ priv fn hasta(copias: [iclean.plan.Copia], i: u64) -> u64 {
     j
 }
 
-/// Descarga lo que dice el plan. Un archivo que falla se anota y se sigue con el resto.
+/// Cuántas veces se intenta cada archivo. Si se corta la conexión caen juntos todos los que venían
+/// en camino, y pedirlos de nuevo suele alcanzar.
+priv const INTENTOS: u64 = 3
+
+/// Descarga lo que dice el plan. Lo que falla se vuelve a pedir al final; si sigue sin salir, se
+/// anota y el resto queda igual.
 pub fn bajar(mut ix: iclean.indice.Indice, plan: iclean.plan.Plan, destino: str, mut s: iclean.sesion.Sesion) -> iclean.bajada.Resultado needs { std.sys.Fs, std.sys.Clock, iclean.red.Red } fails { std.sys.IoError, iclean.nube.FalloDrive } {
     let r = iclean.bajada.Resultado { copiados: 0, bytes: 0, fallidos: [] }
     let espera = iclean.disco.unir(iclean.disco.registro(destino), "bajando")
     std.sys.Fs.make_dir_all(espera)?
-    let i: u64 = 0
-    while i < plan.copiar.len() {
-        let j = hasta(plan.copiar, i)
-        let pedidos: Vec<iclean.curl.Bajada> = []
-        for k in i..j {
-            let id = plan.copiar[k].desde.clave.clone()
-            pedidos.push(iclean.curl.Bajada { url: iclean.drive.url_descarga(id), destino: provisorio(id) })
-        }
-        let token = s.token()?
-        let codigos = iclean.red.Red.bajar(pedidos, token, espera) catch {
-            iclean.red.FalloRed { motivo } => fail iclean.nube.FalloDrive { motivo }
-        }
-        for k in i..j {
-            let c = plan.copiar[k].clone()
-            let parte = iclean.disco.unir(espera, provisorio(c.desde.clave))
-            let final_ = iclean.disco.unir(destino, c.nombre)
-            let puesta: Option<()> = if codigos[k - i] == 200 { try recibir(c, parte, final_) } else { .None }
-            if puesta is .Some(_) {
-                ix.poner(final_, c.desde.huella ?? "", c.desde.tamano, c.desde.mtime)
-                r.copiados += 1
-                r.bytes += c.desde.tamano
-            } else {
-                let _ = (try std.sys.Fs.remove(parte)).ok()
-                r.fallidos.push("${c.nombre} (HTTP ${codigos[k - i]})")
+    let faltan: Vec<iclean.plan.Copia> = []
+    for c in plan.copiar { faltan.push(c.clone()) }
+    for intento in 1..INTENTOS + 1 {
+        let otra: Vec<iclean.plan.Copia> = []
+        let i: u64 = 0
+        while i < faltan.len() {
+            let j = hasta(faltan, i)
+            let pedidos: Vec<iclean.curl.Bajada> = []
+            for k in i..j {
+                let id = faltan[k].desde.clave.clone()
+                pedidos.push(iclean.curl.Bajada { url: iclean.drive.url_descarga(id), destino: provisorio(id) })
             }
+            let token = s.token()?
+            let codigos = iclean.red.Red.bajar(pedidos, token, espera) catch {
+                iclean.red.FalloRed { motivo } => fail iclean.nube.FalloDrive { motivo }
+            }
+            for k in i..j {
+                let c = faltan[k].clone()
+                let parte = iclean.disco.unir(espera, provisorio(c.desde.clave))
+                let final_ = iclean.disco.unir(destino, c.nombre)
+                let puesta: Option<()> = if codigos[k - i] == 200 { try recibir(c, parte, final_) } else { .None }
+                if puesta is .Some(_) {
+                    ix.poner(final_, c.desde.huella ?? "", c.desde.tamano, c.desde.mtime)
+                    r.copiados += 1
+                    r.bytes += c.desde.tamano
+                } else {
+                    let _ = (try std.sys.Fs.remove(parte)).ok()
+                    if intento == INTENTOS { r.fallidos.push("${c.nombre} (HTTP ${codigos[k - i]})") }
+                    otra.push(c)
+                }
+            }
+            iclean.disco.guardar_indice(destino, ix)?
+            i = j
         }
-        iclean.disco.guardar_indice(destino, ix)?
-        i = j
+        if otra.is_empty() { break }
+        faltan = otra
     }
     r
 }
