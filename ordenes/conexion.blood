@@ -44,15 +44,18 @@ priv fn primera_linea(fd: std.os.Fd) -> str needs { std.sys.Net } {
     texto.split("\r\n").get_cloned(0) ?? ""
 }
 
-priv fn responder(fd: std.os.Fd, mensaje: str) needs { std.sys.Net } {
-    let html = "<!doctype html><meta charset=utf-8><title>iclean</title><body style='background:#0a0a0a;color:#f2f2f2;font:20px monospace;padding:15vh 10vw'><h1>iclean</h1><p>${mensaje}</p>"
-    let r = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${html.len()}\r\nConnection: close\r\nReferrer-Policy: no-referrer\r\n\r\n${html}"
+priv fn mandar(fd: std.os.Fd, estado: str, cabeceras: str, cuerpo: str) needs { std.sys.Net } {
+    let r = "HTTP/1.1 ${estado}\r\n${cabeceras}Content-Length: ${cuerpo.len()}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n${cuerpo}"
     let _ = (try std.sys.Net.send(fd, std.bytes.of_str(r))).ok()
 }
 
+priv fn responder(fd: std.os.Fd, conectado: bool) needs { std.sys.Net } {
+    mandar(fd, "200 OK", "Content-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:\r\n", iclean.pagina.html(conectado))
+}
+
 /// Espera la respuesta de Google. Los pedidos que no traen nuestro `estado` se ignoran: pueden ser
-/// del propio navegador o de otra página.
-priv fn esperar(oido: std.os.Fd, estado: str) -> str needs { std.sys.Net } fails { iclean.conexion.Problema, std.sys.IoError } {
+/// del propio navegador o de otra página. Quien abre la dirección corta va a `google`.
+priv fn esperar(oido: std.os.Fd, estado: str, google: str) -> str needs { std.sys.Net } fails { iclean.conexion.Problema, std.sys.IoError } {
     loop {
         let fd = std.sys.Net.accept(oido)?
         defer std.sys.Net.close_quiet(move fd)
@@ -60,21 +63,32 @@ priv fn esperar(oido: std.os.Fd, estado: str) -> str needs { std.sys.Net } fails
         let partes = linea.split("?")
         let q = (partes.get_cloned(1) ?? "").split(" ").get_cloned(0) ?? ""
         if (std.url.query_param(q, "state") ?? "") != estado {
-            responder(fd, "Nothing to see here.")
+            if linea.starts_with("GET / ") { mandar(fd, "302 Found", "Location: ${google}\r\n", "") } else { mandar(fd, "404 Not Found", "", "") }
         } else {
             let codigo = try {
                 Result<str, str>.Ok(iclean.drive.codigo_de(linea, estado)?)
             } catch { iclean.drive.RespuestaMala { motivo } => .Err(motivo) }
             match codigo {
-                .Ok(c) => { responder(fd, "Google said yes. You can close this tab and go back to iclean."); return c.clone() }
-                .Err(m) => { responder(fd, "Not connected."); fail iclean.conexion.Problema { motivo: m.clone() } }
+                .Ok(c) => { responder(fd, true); return c.clone() }
+                .Err(m) => { responder(fd, false); fail iclean.conexion.Problema { motivo: m.clone() } }
             }
         }
     }
 }
 
+/// Lanza el navegador suelto. Si no, Windows lo cierra junto con el programa que lo abrió.
+priv fn abrir_navegador(direccion: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("C:\\Windows\\System32\\rundll32.exe")
+    cmd.args = ["url.dll,FileProtocolHandler", direccion.clone()]
+    let hijo = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })?
+    match (move hijo).detach() {
+        .Ok(_) => ()
+        .Err(e) => (move e).child.abort()
+    }
+}
+
 /// Abre el navegador, espera el permiso y lo guarda. `cliente` es el archivo de Google Cloud.
-pub fn conectar(cliente: str) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, iclean.red.Red } fails { iclean.conexion.Problema, std.sys.IoError, iclean.nube.FalloDrive } {
+pub fn conectar(cliente: str, navegador: bool, p: iclean.pantalla.Pantalla) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, iclean.red.Red } fails { iclean.conexion.Problema, std.sys.IoError, iclean.nube.FalloDrive } {
     let texto: Option<str> = try std.sys.Fs.read_text(cliente)
     let t = match texto { .Some(x) => x, .None => fail iclean.conexion.Problema { motivo: "could not read ${cliente}" } }
     let par = iclean.sesion.leer_cliente(t) catch {
@@ -86,12 +100,16 @@ pub fn conectar(cliente: str) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.
     let oido = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
     defer std.sys.Net.close_quiet(move oido)
     let puerto = std.sys.Net.local_port(oido)?.to_u64()
-    std.sys.Stdio.write_out("Opening your browser. Accept there; iclean only asks to read.\n")?
-    let cmd = std.sys.command("C:\\Windows\\System32\\rundll32.exe")
-    cmd.args = ["url.dll,FileProtocolHandler", iclean.sesion.url(par.0, puerto, secreto, estado)]
-    let hijo = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
-    let _ = (move hijo).close()?
-    let codigo = with_timeout(ESPERA) { esperar(oido, estado)? } catch {
+    let direccion = iclean.sesion.url(par.0, puerto, secreto, estado)
+    p.dato("1", if navegador { "your browser is opening" } else { "open http://127.0.0.1:${puerto}" })?
+    p.dato("2", "choose your Google account and accept")?
+    p.dato("3", "come back here")?
+    p.decir("")?
+    if navegador { p.decir(p.gris("no browser? open http://127.0.0.1:${puerto}"))? }
+    p.decir(p.gris("waiting for you, five minutes at most"))?
+    p.decir("")?
+    if navegador { let _ = (try abrir_navegador(direccion)).ok() }
+    let codigo = with_timeout(ESPERA) { esperar(oido, estado, direccion)? } catch {
         std.tasks.Timeout {} => fail iclean.conexion.Problema { motivo: "nobody accepted within five minutes" }
         _ => ?
     }

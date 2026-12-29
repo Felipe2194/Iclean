@@ -4,18 +4,34 @@ namespace iclean.ordenes
 /// Los grupos que se listan; el total de lo recuperable cuenta todos.
 priv const MAX_GRUPOS: u64 = 200
 
-priv const AYUDA: str = "usage:\n  iclean dupes FOLDER                     find exact duplicates; changes nothing\n  iclean plan SOURCE [MORE..] DESTINATION  show what would be copied; writes nothing\n  iclean copy SOURCE [MORE..] DESTINATION  merge the sources into DESTINATION, one copy of each file\n  iclean connect drive CLIENT.json         ask Google for read-only access, in your browser\n  iclean disconnect drive                  forget that access on this PC\n\n  SOURCE is a folder, or drive: for your photos and videos in Google Drive\n\n  iclean index LIBRARY [MORE..]           update _Registro/index.json\n"
+priv const AYUDA: str = "usage:\n  iclean dupes FOLDER                     find exact duplicates; changes nothing\n  iclean plan SOURCE [MORE..] DESTINATION  show what would be copied; writes nothing\n  iclean copy SOURCE [MORE..] DESTINATION  merge the sources into DESTINATION, one copy of each file\n  iclean connect drive CLIENT.json         ask Google for read-only access, in your browser\n                                           (add --no-browser to get an address instead)\n  iclean disconnect drive                  forget that access on this PC\n\n  SOURCE is a folder, or drive: for your photos and videos in Google Drive\n\n  iclean index LIBRARY [MORE..]           update _Registro/index.json\n"
 
 /// Cómo se nombra a Google Drive donde iría una carpeta.
 priv const DRIVE: str = "drive:"
 
-priv fn conexion(orden: str, donde: str, cliente: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Random, std.tasks.Tasks, iclean.red.Red } {
+priv fn conexion(orden: str, donde: str, cliente: str, navegador: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Random, std.tasks.Tasks, iclean.red.Red, std.os.Libc } {
     if donde != "drive" || (orden == "connect" && cliente.is_empty()) {
         std.sys.Stdio.eprintln(AYUDA)
         return 2
     }
+    let p = iclean.pantalla.abrir()
+    let conectar = orden == "connect"
     let motivo = try {
-        if orden == "connect" { iclean.conexion.conectar(cliente)? } else { iclean.conexion.olvidar()? }
+        p.logo()?
+        p.titulo("GOOGLE DRIVE")?
+        p.decir("")?
+        if conectar { iclean.conexion.conectar(cliente, navegador, p)? } else { iclean.conexion.olvidar()? }
+        if conectar {
+            p.titulo("CONNECTED")?
+            p.decir("")?
+            p.dato("access", "read only")?
+            p.dato("drive", "iclean can't change or delete anything in it")?
+            p.dato("next", "iclean plan drive: D:\\Photos D:\\Everything")?
+        } else {
+            p.dato("done", "forgotten on this PC")?
+            p.dato("google", "to revoke it there too: https://myaccount.google.com/connections")?
+        }
+        p.decir("")?
         ""
     } catch {
         iclean.conexion.Problema { motivo } => motivo
@@ -23,10 +39,9 @@ priv fn conexion(orden: str, donde: str, cliente: str) -> u8 needs { std.sys.Fs,
         std.sys.IoError { .. } => "Windows did not allow it"
     }
     if !motivo.is_empty() {
-        std.sys.Stdio.eprintln("not done: ${motivo}")
+        std.sys.Stdio.eprintln("  ${p.rojo(if conectar { "NOT CONNECTED" } else { "NOT DONE" })}  ${motivo}\n")
         return 1
     }
-    let _ = (try std.sys.Stdio.write_out(if orden == "connect" { "Google Drive connected, read only.\n" } else { "Google Drive forgotten on this PC. To revoke it too: https://myaccount.google.com/connections\n" })).ok()
     0
 }
 
@@ -101,7 +116,7 @@ priv fn juntar(origenes: [str], destino: str, hacer: bool) -> u8 needs { std.sys
     if bien { 0 } else { 1 }
 }
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.os.Libc } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let args = std.os.args()
     let orden = args.get_cloned(0) ?? ""
     let carpeta = args.get_cloned(1) ?? ""
@@ -110,7 +125,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Cloc
         return 2
     }
     if orden == "connect" || orden == "disconnect" {
-        provide { std.tasks.PoolTasks, iclean.red.ConCurl } { return conexion(orden, carpeta, args.get_cloned(2) ?? "") }
+        provide { std.tasks.PoolTasks, iclean.red.ConCurl } { return conexion(orden, carpeta, args.get_cloned(2) ?? "", (args.get_cloned(3) ?? "") != "--no-browser") }
     }
     if carpeta != DRIVE && !std.sys.Fs.exists(carpeta)? {
         std.sys.Stdio.eprintln("folder not found: ${carpeta}")

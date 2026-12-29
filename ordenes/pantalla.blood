@@ -1,0 +1,52 @@
+/// Cómo se ve Iclean en la consola: negro, rojo y barras. Sin colores si la salida va a un archivo
+/// o la persona los desactivó.
+namespace iclean.pantalla
+
+/// Cada fila junta dos de puntos. `logo` cuenta con que la gota ocupe el comienzo de las dos primeras.
+priv const LOGO: [str; 5] = ["▄▄          ██                        ", "▀▀          ██                        ", "██  ▄█▀▀█▄  ██  ▄█▀▀█▄  ▄█▀▀██  ██▀▀█▄", "██  ██      ██  ██▀▀▀▀  ██  ██  ██  ██", "██  ▀█▄▄█▀  ██  ▀█▄▄█▀  ▀█▄▄██  ██  ██"]
+priv const ANCHO: u64 = 38
+
+pub struct Pantalla { priv color: bool }
+
+pub fn abrir() -> iclean.pantalla.Pantalla needs { std.sys.Env, std.sys.Stdio, std.os.Libc } {
+    iclean.pantalla.Pantalla { color: std.sys.ColorMode.Auto.is_enabled(1) }
+}
+
+priv fn Pantalla.con(p: iclean.pantalla.Pantalla, codigo: str, t: str) -> str {
+    if p.color && !t.is_empty() { "\u{1b}[${codigo}m${t}\u{1b}[0m" } else { t.clone() }
+}
+
+pub fn Pantalla.rojo(p: iclean.pantalla.Pantalla, t: str) -> str { p.con("1;38;2;255;64;87", t) }
+pub fn Pantalla.gris(p: iclean.pantalla.Pantalla, t: str) -> str { p.con("38;2;138;138;138", t) }
+pub fn Pantalla.fuerte(p: iclean.pantalla.Pantalla, t: str) -> str { p.con("1;38;2;242;242;242", t) }
+
+pub fn Pantalla.decir(_p: iclean.pantalla.Pantalla, t: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("  ${t}\n")?
+}
+
+priv fn Pantalla.barra(p: iclean.pantalla.Pantalla) -> str { p.con("38;2;220;31;58", "▀".repeat(ANCHO)) }
+
+/// El logo, con la gota en rojo.
+pub fn Pantalla.logo(p: iclean.pantalla.Pantalla) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    p.decir("")?
+    for i in 0..LOGO.len() {
+        // Las dos primeras columnas de las dos primeras filas son la gota: dos caracteres de 3 bytes.
+        let fila = LOGO[i].clone()
+        let corte: u64 = if i < 2 { 6 } else { 0 }
+        let gota = fila[0..corte].clone()
+        let letras = fila[corte..fila.len()].clone()
+        p.decir("${p.rojo(gota)}${p.fuerte(letras)}")?
+    }
+    p.decir("")?
+}
+
+pub fn Pantalla.titulo(p: iclean.pantalla.Pantalla, t: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    p.decir(p.fuerte(t))?
+    p.decir(p.barra())?
+}
+
+/// Una etiqueta roja y lo que tiene para decir.
+pub fn Pantalla.dato(p: iclean.pantalla.Pantalla, etiqueta: str, t: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let falta = if etiqueta.len() < 10 { 10 - etiqueta.len() } else { 1 }
+    p.decir("${p.rojo(etiqueta)}${" ".repeat(falta)}${t}")?
+}

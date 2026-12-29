@@ -6,5 +6,7 @@ Package {
     windows: Windows { product: "Iclean", description: "Iclean, linea de ordenes", copyright: "Felipe Giovanardi, licencia MIT" }
     entry: "iclean.ordenes.main"
     caps: [.Fs, .Stdio, .Env, .Clock, .Scheduler, .Process, .Net, .Random]
+    // Solo para que la consola de Windows acepte colores.
+    ffi: Ffi {}
     deps: [Dep { name: "iclean", caps: [.Fs, .Process, .Scheduler, .Clock] }]
 }

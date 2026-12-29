@@ -39,7 +39,7 @@ Where photos come from and where they go changes nothing in the middle.
 | Find duplicates in a folder or drive | **Works** |
 | Merge several folders or drives into one, without duplicates | **Works** on the command line, not in the window yet |
 | Window | **Works**, first version |
-| Google Drive | Written, not yet tested against Drive |
+| Google Drive as a source | Connecting and planning **work** with a real account. Downloading is written, not yet tested there |
 | iCloud and other services | On the way |
 
 ## THE NUMBERS
@@ -130,7 +130,7 @@ drive) and leaves the originals alone. If it's interrupted, next time it continu
 what's missing.
 
 To bring in the photos and videos you own in Google Drive, connect it once and use `drive:` as a source.
-This part hasn't been tested against a real account yet:
+Connecting and planning work with a real account; downloading hasn't been tested there yet:
 
 ```
 iclean connect drive client.json
