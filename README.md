@@ -7,7 +7,7 @@ Iclean las junta en un solo lugar y guarda **una copia de cada una**.
 > 0,8 MB la línea de órdenes, 1,7 MB la ventana
 > cero Electron, cero navegador adentro
 > 5 MB de memoria para revisar 2 GB de fotos
-> código abierto, escrito en Blood
+> código abierto (MIT), escrito en Blood
 ```
 
 > [!WARNING]
@@ -111,8 +111,9 @@ Deja `iclean.exe` e `iclean-ventana.exe` en la carpeta `listo`.
 
 ## LA VERSIÓN ANTERIOR
 
-La app original, hecha con Tauri, Rust y React, sigue en `src` y `src-tauri` mientras la nueva la
-alcanza. Hace el respaldo completo de Drive y se inicia con `npm install` y `npm run tauri dev`. Necesita tus
+La app original, hecha con Tauri, Rust y React, sigue en
+[`version-anterior`](version-anterior) mientras la nueva la alcanza. Hace el respaldo completo de
+Drive. Desde esa carpeta se inicia con `npm install` y `npm run tauri dev`. Necesita tus
 propias credenciales de Google: un `client_secret*.json` de tipo "app de escritorio" en
 `%APPDATA%\Iclean\secrets`. **Nunca lo subas a git.**
 
@@ -120,4 +121,4 @@ propias credenciales de Google: un `client_secret*.json` de tipo "app de escrito
 
 Hecho por [Felipe Giovanardi](https://github.com/Felipe2194) · [LinkedIn](https://www.linkedin.com/in/felipe-giovanardi/)
 
-Iclean es un proyecto independiente. No es un producto de Anomaly, Google ni Apple.
+Licencia [MIT](LICENSE). Iclean es un proyecto independiente. No es un producto de Anomaly, Google ni Apple.
