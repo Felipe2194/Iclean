@@ -4,7 +4,7 @@ namespace iclean.copia
 test "una copia danada en el camino no pasa la relectura" {
     provide { std.sys.MemFs } {
         let c = iclean.plan.Copia { desde: iclean.plan.Pieza { lugar: 0, clave: "/a", nombre: "a", tamano: 5, mtime: 0, huella: .None, cerca: true }, nombre: "a" }
-        let x = Escrita { copia: c, ruta: "/d/a", huella: std.enc.hex_32(std.hash.blake3(std.bytes.of_str("arena").view_of())) }
+        let x = Escrita { copia: c, ruta: "/d/a", huella: std.enc.hex_32(std.hash.blake3(std.bytes.of_str("arena").view_of())), releida: false }
         std.sys.Fs.make_dir_all("/d")?
         std.sys.Fs.write("/d/a.iclean-parte", std.bytes.of_str("arena"))?
         assert releer([x.clone()])[0]
@@ -12,5 +12,26 @@ test "una copia danada en el camino no pasa la relectura" {
         assert !releer([x.clone()])[0]
         std.sys.Fs.remove("/d/a.iclean-parte")?
         assert !releer([x])[0]
+    }
+}
+
+test "un bloque cambiado, corrido o cortado no pasa" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/v", std.bytes.of_str("..arena"))?
+        let h = std.enc.hex_32(std.hash.blake3(std.bytes.of_str("arena").view_of()))
+        assert bloque_bien("/v", Bloque { desde: 2, largo: 5, huella: h.clone() })
+        assert !bloque_bien("/v", Bloque { desde: 1, largo: 5, huella: h.clone() })
+        assert !bloque_bien("/v", Bloque { desde: 2, largo: 6, huella: h.clone() })
+        assert !bloque_bien("/falta", Bloque { desde: 2, largo: 5, huella: h })
+    }
+}
+
+test "un video de mas de un bloque llega entero" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.Tasks.Deterministic } {
+        std.sys.Fs.write("/v.mov", std.bytes.of_str("un video bastante mas largo que un bloque"))?
+        let t = iclean.copia.Tiempos {}
+        let h = volcar("/v.mov", "/d/v.mov", 16, mut t)?
+        assert h == iclean.disco.huella("/v.mov", .Blake3)?
+        assert h == iclean.disco.huella("/d/v.mov", .Blake3)?
     }
 }
