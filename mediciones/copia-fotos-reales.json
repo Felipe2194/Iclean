@@ -1,0 +1,14 @@
+{
+  "que": "Copiar una biblioteca real de fotos y videos a otra carpeta del mismo disco USB, hasta que queda asentada",
+  "fecha": "2026-12-29", "disco": "Samsung M3 Portable (USB)", "archivos": 4773, "bytes_copiados": 49887120609, "repetidos": 18,
+  "nota": "Una corrida por version, con los originales fuera de la memoria de Windows salvo en la base, que no lo controlo",
+  "corridas": [
+    { "programa": "Iclean, base", "minutos": 31.0, "ms": { "leer": 18242, "huella": 177783, "escribir": 1107973, "releer": 280971, "asentar": 1777 } },
+    { "programa": "Iclean, BLAKE3 y tandas", "minutos": 21.8, "ms": { "leer": 677895, "huella": 19461, "escribir": 416290, "releer": 159780, "nombrar": 16402, "asentar": 1575 } },
+    { "programa": "Iclean, relectura en paralelo", "minutos": 21.5, "ms": { "leer": 609660, "huella": 19391, "escribir": 503061, "esperar_relectura": 120165, "nombrar": 10027, "asentar": 1904 } },
+    { "programa": "Iclean, relectura por bloques", "minutos": 19.1, "ms": { "leer": 604128, "huella": 33770, "escribir": 468070, "esperar_relectura": 7937, "nombrar": 7559, "asentar": 1528 } },
+    { "programa": "Iclean, relectura por bloques (final)", "minutos": 19.3, "ms": { "leer": 605194, "huella": 33547, "escribir": 475938, "esperar_relectura": 7949, "nombrar": 7383, "asentar": 1492 } },
+    { "programa": "robocopy /E /COPY:DAT", "minutos": 22.6, "minutos_hasta_volver": 22.5 }
+  ],
+  "segunda_pasada_ms": [302, 233, 233]
+}

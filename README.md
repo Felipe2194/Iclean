@@ -54,10 +54,25 @@ All four programs scan the same files, on the same PC, and find the same duplica
 
 <img src="docs/img/memoria.svg" alt="Time to find duplicates with files already in memory, by kind of file and program" width="100%">
 
+### Copying a real photo library
+
+4,773 photos and videos, 50 GB, from one folder to another on the same external USB drive. Time counts
+until everything is written to disk:
+
+| | Time | Reads copies back | Skips duplicates |
+|---|---|---|---|
+| **Iclean** | **19.3 min** | yes | yes |
+| robocopy | 22.6 min | no | no |
+| Iclean, first version that day | 31.0 min | yes | yes |
+
+Running it again, with nothing new to copy, takes **0.3 s**. One run each for robocopy and the first
+version; the current one was run twice, 19.1 and 19.3 min. Every step is in
+`mediciones/copia-fotos-reales.json`.
+
 ### Merging four folders into one
 
 750 files, 150 of them duplicates, on the same external drive. Time counts until everything is written
-to disk. Median of four runs:
+to disk. Median of four runs, with an earlier build that same day:
 
 | | Time | Files left |
 |---|---|---|
@@ -110,7 +125,8 @@ iclean copy   D:\Photos E:\Phone C:\Old  D:\Everything
 ```
 
 `plan` tells you what would be copied and writes nothing. `copy` merges all folders into the last one,
-reads every copy back and leaves the originals alone. If it's interrupted, next time it continues with
+reads every copy back (usually from Windows' memory, so it catches copying errors, not a failing
+drive) and leaves the originals alone. If it's interrupted, next time it continues with
 what's missing.
 
 To build it you need Blood 0.0.26 and Visual Studio Build Tools with C++, the Windows SDK and Clang:
