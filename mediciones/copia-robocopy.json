@@ -1,0 +1,6 @@
+{
+  "que": "750 archivos en 4 carpetas del mismo disco USB, 150 repetidos; ms hasta que todo queda escrito en el disco",
+  "iclean_ms": [17146, 23752, 24491, 28176],
+  "robocopy_ms": [23605, 28869, 39542, 36142],
+  "robocopy_sin_esperar_al_disco_ms": [14477, 24836, 28360, 29833]
+}

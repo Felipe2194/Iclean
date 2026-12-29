@@ -1,0 +1,47 @@
+namespace iclean.copia_tests
+
+priv fn sembrar() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for d in ["/a", "/b", "/c", "/d"] { std.sys.Fs.make_dir_all(d)? }
+    std.sys.Fs.write("/a/playa.jpg", std.bytes.of_str("arena"))?
+    std.sys.Fs.write("/b/copia.jpg", std.bytes.of_str("arena"))?
+    std.sys.Fs.write("/c/playa.jpg", std.bytes.of_str("nieve"))?
+    std.sys.Fs.write("/d/gato.jpg", std.bytes.of_str("gatito"))?
+}
+
+test "junta cuatro carpetas sin repetir, no toca los origenes y la segunda vez no copia nada" {
+    provide { std.sys.MemFs } {
+        sembrar()?
+        let de = ["/a", "/b", "/c", "/d"]
+        let ix = iclean.indice.vacio()
+        let a = iclean.copia.analizar(mut ix, de, "/todo")?
+        assert a.archivos == 4 && a.plan.copiar.len() == 3 && a.plan.repetidas == 1
+        assert !std.sys.Fs.exists("/todo")?
+        let r = iclean.copia.copiar(mut ix, a.plan, "/todo")?
+        assert r.copiados == 3 && r.fallidos.is_empty()
+        assert std.sys.Fs.read_text("/todo/playa.jpg")? == "arena"
+        assert std.sys.Fs.read_text("/todo/playa (2).jpg")? == "nieve"
+        assert std.sys.Fs.read_text("/b/copia.jpg")? == "arena"
+        assert std.sys.Fs.list("/todo")?.len() == 4
+        let otra = iclean.disco.abrir_indice("/todo")?
+        let b = iclean.copia.analizar(mut otra, de, "/todo")?
+        assert b.plan.copiar.is_empty()
+    }
+}
+
+test "no reemplaza un archivo que aparecio en el destino" {
+    provide { std.sys.MemFs } {
+        sembrar()?
+        let ix = iclean.indice.vacio()
+        let a = iclean.copia.analizar(mut ix, ["/d"], "/todo")?
+        std.sys.Fs.make_dir_all("/todo")?
+        std.sys.Fs.write("/todo/gato.jpg", std.bytes.of_str("otro"))?
+        let r = iclean.copia.copiar(mut ix, a.plan, "/todo")?
+        assert r.copiados == 0 && r.fallidos.len() == 1
+        assert std.sys.Fs.read_text("/todo/gato.jpg")? == "otro"
+    }
+}
+
+test "avisa si una carpeta esta adentro de la otra" {
+    assert iclean.copia.se_enciman("D:\\Fotos", "d:/fotos/todo")
+    assert !iclean.copia.se_enciman("D:\\Fotos", "D:\\Fotos2")
+}

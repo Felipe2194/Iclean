@@ -91,6 +91,11 @@ pub fn Indice.hay_que_leer(ix: iclean.indice.Indice, ruta: str, tamano: u64, mti
     }
 }
 
+/// La última huella anotada de `ruta`.
+pub fn Indice.huella_de(ix: iclean.indice.Indice, ruta: str) -> Option<str> {
+    if ix.fichas.lookup(ruta) is .Some(f) { .Some(f.md5.clone()) } else { .None }
+}
+
 pub fn Indice.repetidos(ix: iclean.indice.Indice) -> iclean.indice.Repetidos {
     let archivos: u64 = 0
     let bytes: u64 = 0

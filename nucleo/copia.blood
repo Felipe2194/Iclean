@@ -1,0 +1,177 @@
+/// Llevar archivos de varias carpetas a una sola, sin repetir. Solo lee los orígenes, y en el
+/// destino nunca reemplaza nada: cada copia se escribe aparte, se relee y recién ahí toma su nombre.
+namespace iclean.copia
+
+/// Cómo termina el nombre de una copia a medias. Si algo se corta, se reconoce y se rehace.
+priv const PARTE: str = ".iclean-parte"
+priv const TROZO: u64 = 1_048_576
+/// Cada cuántas copias se guarda el índice, para no perder lo hecho si se corta.
+priv const CADA: u64 = 200
+
+/// Dos lugares que se contienen uno al otro: se copiaría la copia.
+pub struct Encimadas { pub origen: str, pub destino: str }
+
+/// La copia releída no coincide con lo que se leyó del origen.
+pub struct NoCoincide { pub ruta: str }
+
+pub struct Analisis {
+    pub plan: iclean.plan.Plan
+    pub archivos: u64
+    pub ilegibles: u64
+}
+
+pub struct Resultado {
+    pub copiados: u64
+    pub bytes: u64
+    pub fallidos: Vec<str>
+}
+
+priv fn comparable(ruta: str) -> str {
+    let r = ruta.replace("/", "\\").lower()
+    if r.ends_with("\\") { r } else { "${r}\\" }
+}
+
+/// Si una carpeta es la otra o está adentro de ella.
+pub fn se_enciman(a: str, b: str) -> bool {
+    let x = comparable(a)
+    let y = comparable(b)
+    x.starts_with(y) || y.starts_with(x)
+}
+
+priv struct Listado { piezas: Vec<iclean.plan.Pieza>, ilegibles: u64 }
+
+priv fn listar(lugar: u64, raiz: str) -> Listado needs { std.sys.Fs } {
+    let r = iclean.disco.recorrer(raiz)
+    let registro = comparable(iclean.disco.registro(raiz))
+    let corte = iclean.disco.unir(raiz, "").len()
+    let piezas: Vec<iclean.plan.Pieza> = []
+    for a in r.archivos {
+        if !a.ruta.ends_with(PARTE) && !comparable(a.ruta).starts_with(registro) {
+            let nombre = a.ruta[corte..a.ruta.len()].clone()
+            piezas.push(iclean.plan.Pieza { lugar, clave: a.ruta.clone(), nombre, tamano: a.tamano, mtime: a.mtime, md5: .None, cerca: true })
+        }
+    }
+    Listado { piezas, ilegibles: r.ilegibles }
+}
+
+/// Completa las huellas con lo que el índice ya sabe.
+priv fn recordar(ix: iclean.indice.Indice, piezas: [iclean.plan.Pieza]) -> Vec<iclean.plan.Pieza> {
+    let out: Vec<iclean.plan.Pieza> = []
+    for p in piezas {
+        let q = p.clone()
+        if !ix.hay_que_leer(p.clave, p.tamano, p.mtime) { q.md5 = ix.huella_de(p.clave) }
+        out.push(q)
+    }
+    out
+}
+
+/// Mira orígenes y destino y dice qué habría que copiar. No escribe nada en el disco; lo que lee lo
+/// deja anotado en `ix`.
+pub fn analizar(mut ix: iclean.indice.Indice, origenes: [str], destino: str) -> iclean.copia.Analisis needs { std.sys.Fs } fails { iclean.copia.Encimadas } {
+    for o in origenes { if se_enciman(o, destino) { fail iclean.copia.Encimadas { origen: o.clone(), destino: destino.clone() } } }
+    let fuentes: Vec<iclean.plan.Pieza> = []
+    let ilegibles: u64 = 0
+    for i in 0..origenes.len() {
+        let l = listar(i, origenes[i])
+        ilegibles += l.ilegibles
+        for p in l.piezas { fuentes.push(p.clone()) }
+    }
+    let hay: Vec<iclean.plan.Pieza> = []
+    if (try std.sys.Fs.exists(destino)) is .Ok(existe) {
+        if existe {
+            let l = listar(origenes.len(), destino)
+            ilegibles += l.ilegibles
+            for p in l.piezas { hay.push(p.clone()) }
+        }
+    }
+    for p in iclean.plan.averiguar(recordar(ix, fuentes), recordar(ix, hay)) {
+        match try iclean.disco.huella(p.clave, .Md5) {
+            .Ok(h) => ix.poner(p.clave, h, p.tamano, p.mtime)
+            .Err(_) => { ilegibles += 1 }
+        }
+    }
+    iclean.copia.Analisis { plan: iclean.plan.planear(recordar(ix, fuentes), recordar(ix, hay)), archivos: fuentes.len(), ilegibles }
+}
+
+/// Copia `de` en `a` y devuelve la huella de lo que leyó.
+priv fn volcar(de: str, a: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fa = std.sys.Fs.open(de, .Read)?
+    defer std.sys.Fs.close_quiet(move fa)
+    let fb = std.sys.Fs.open(a, .Truncate)?
+    defer std.sys.Fs.close_quiet(move fb)
+    let trozo = std.bytes.Bytes.with_capacity(TROZO)
+    let suma = iclean.md5.nueva()
+    loop {
+        trozo.clear()
+        if std.sys.Fs.read_some(fa, mut trozo)? == 0 { break }
+        suma.agregar(trozo.view_of())
+        std.sys.Fs.write_all(fb, trozo.view_of())?
+    }
+    (move suma).terminar()
+}
+
+priv fn carpeta_de(ruta: str) -> str { std.path.parent_in(std.path.host_flavor(), ruta) ?? "." }
+
+/// Copia una pieza y devuelve su huella, ya comprobada en el destino. Conserva la fecha.
+priv fn una(c: iclean.plan.Copia, final_: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, iclean.copia.NoCoincide, iclean.disco.YaExiste } {
+    let parte = "${final_}${PARTE}"
+    std.sys.Fs.make_dir_all(carpeta_de(final_))?
+    let leida = volcar(c.desde.clave, parte)?
+    if leida != iclean.disco.huella(parte, .Md5)? { fail iclean.copia.NoCoincide { ruta: c.desde.clave.clone() } }
+    std.sys.Fs.set_times(parte, .Omit, .At { value: std.time.Timestamp { ns: c.desde.mtime.to_i64() * 1_000_000_000 } })?
+    if std.sys.Fs.exists(final_)? { fail iclean.disco.YaExiste { ruta: final_.clone() } }
+    std.sys.Fs.rename(parte, final_)?
+    leida
+}
+
+/// Una copia hecha y releída que todavía falta confirmar en el disco.
+priv struct Hecha { copia: iclean.plan.Copia, ruta: str, md5: str }
+
+/// Obliga al disco a guardar de verdad `ruta`, y no solo en la memoria de Windows.
+priv fn asentar(ruta: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(ruta, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.sync(fd, .Ordered)?
+}
+
+/// Confirma una tanda y recién entonces la anota en el índice. Si se corta la luz antes, el índice
+/// no afirma nada que no esté en el disco: la próxima vez esos archivos se vuelven a leer.
+priv fn cerrar_tanda(mut ix: iclean.indice.Indice, tanda: [Hecha], destino: str, mut r: iclean.copia.Resultado) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for x in tanda {
+        let p = x.copia.desde.clone()
+        if (try asentar(x.ruta)) is .Ok(_) {
+            ix.poner(p.clave, x.md5, p.tamano, p.mtime)
+            ix.poner(x.ruta, x.md5, p.tamano, p.mtime)
+            r.copiados += 1
+            r.bytes += p.tamano
+        } else {
+            r.fallidos.push(p.clave)
+        }
+    }
+    iclean.disco.guardar_indice(destino, ix)?
+}
+
+/// Hace lo que dice el plan. Un archivo que falla se anota y se sigue con el resto.
+pub fn copiar(mut ix: iclean.indice.Indice, plan: iclean.plan.Plan, destino: str) -> iclean.copia.Resultado needs { std.sys.Fs } fails { std.sys.IoError } {
+    let r = iclean.copia.Resultado { copiados: 0, bytes: 0, fallidos: [] }
+    std.sys.Fs.make_dir_all(destino)?
+    let tanda: Vec<Hecha> = []
+    for c in plan.copiar {
+        let final_ = iclean.disco.unir(destino, c.nombre)
+        let hecha: Option<str> = try una(c, final_)
+        match hecha {
+            .Some(md5) => tanda.push(Hecha { copia: c.clone(), ruta: final_, md5 })
+            .None => {
+                // La copia a medias es nuestra y no sirve.
+                let _ = (try std.sys.Fs.remove("${final_}${PARTE}")).ok()
+                r.fallidos.push(c.desde.clave.clone())
+            }
+        }
+        if tanda.len() >= CADA {
+            cerrar_tanda(mut ix, tanda, destino, mut r)?
+            tanda.clear()
+        }
+    }
+    cerrar_tanda(mut ix, tanda, destino, mut r)?
+    r
+}

@@ -11,8 +11,8 @@ Iclean las junta en un solo lugar y guarda **una copia de cada una**.
 ```
 
 > [!WARNING]
-> **En construcción.** Blood es un lenguaje en etapa pre-alfa y esta versión también. Hoy funciona la
-> búsqueda de copias. No la uses como única copia de seguridad.
+> **En construcción.** Blood es un lenguaje en etapa pre-alfa y esta versión también. Hoy funcionan
+> la búsqueda de copias y la copia entre carpetas y discos. No la uses como única copia de seguridad.
 
 ## CÓMO FUNCIONA
 
@@ -38,9 +38,8 @@ De dónde vienen las fotos y a dónde van no cambia nada en el medio.
 |---|---|
 | Buscar copias en una carpeta o disco | **Funciona** |
 | Ventana | **Funciona**, primera versión |
-| Decidir qué copiar entre varios orígenes | Escrito y probado, falta conectarlo |
+| Juntar varias carpetas o discos en uno, sin repetir | **Funciona** en la línea de órdenes, falta en la ventana |
 | Google Drive | Escrito, sin probar todavía contra Drive |
-| Copiar entre carpetas y discos | En camino |
 | iCloud y otros servicios | En camino |
 
 ## LOS NÚMEROS
@@ -54,6 +53,19 @@ Los cuatro programas revisan los mismos archivos, en la misma PC, y encuentran l
 ### Con los archivos ya en memoria
 
 <img src="docs/img/memoria.svg" alt="Tiempo para encontrar copias con los archivos ya en memoria, por tipo de archivo y programa" width="100%">
+
+### Juntar cuatro carpetas en una
+
+750 archivos, 150 de ellos repetidos, dentro del mismo disco externo. Se cuenta hasta que todo queda
+escrito en el disco. Mediana de cuatro vueltas:
+
+| | Tiempo | Archivos que quedan |
+|---|---|---|
+| **Iclean** | **24,1 s** | **600**, releídos y sin repetidos |
+| robocopy | 32,5 s | 750, con los repetidos |
+
+Si no se espera al disco, robocopy devuelve el control en 26,6 s. Los tiempos varían bastante entre
+vueltas; están todos en `mediciones/copia-robocopy.json`.
 
 ### Tamaño y memoria
 
@@ -91,7 +103,12 @@ desde un disco externo empatamos con fclones. Es lo próximo que vamos a mejorar
 
 ```
 iclean duplicados D:\Fotos
+iclean analizar  D:\Fotos E:\Celular C:\Viejas  D:\Todo
+iclean copiar    D:\Fotos E:\Celular C:\Viejas  D:\Todo
 ```
+
+`analizar` dice qué se copiaría y no escribe nada. `copiar` junta todas las carpetas en la última, relee
+cada copia y no toca los originales. Si se corta, la próxima vez sigue con lo que falta.
 
 Para compilarlo hacen falta Blood 0.0.26 y Visual Studio Build Tools con C++, el SDK de Windows y Clang:
 
