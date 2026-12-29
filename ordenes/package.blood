@@ -1,7 +1,9 @@
 /// `iclean.exe`: la línea de órdenes.
 Package {
     name: "iclean.ordenes"
+    version: "0.2.0"
     src: "."
+    windows: Windows { product: "Iclean", description: "Iclean, linea de ordenes", copyright: "Felipe Giovanardi, licencia MIT" }
     entry: "iclean.ordenes.main"
     caps: [.Fs, .Stdio, .Env, .Clock, .Scheduler, .Process]
     deps: [Dep { name: "iclean", caps: [.Fs, .Process, .Scheduler, .Clock] }]

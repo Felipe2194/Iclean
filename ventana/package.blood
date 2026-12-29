@@ -1,7 +1,9 @@
 /// La ventana de Iclean, dibujada en la GPU por `ui`: sin Electron y sin navegador adentro.
 Package {
     name: "iclean.ventana"
+    version: "0.2.0"
     src: "."
+    windows: Windows { icon: "icono.ico", product: "Iclean", description: "Iclean", copyright: "Felipe Giovanardi, licencia MIT" }
     entry: "iclean.ventana.main"
     caps: [.Fs, .Env, .Process, .Clock, .Scheduler]
     deps: [
