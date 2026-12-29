@@ -129,6 +129,18 @@ reads every copy back (usually from Windows' memory, so it catches copying error
 drive) and leaves the originals alone. If it's interrupted, next time it continues with
 what's missing.
 
+To bring in the photos and videos you own in Google Drive, connect it once and use `drive:` as a source.
+This part hasn't been tested against a real account yet:
+
+```
+iclean connect drive client.json
+iclean plan   drive: D:\Photos  D:\Everything
+iclean copy   drive: D:\Photos  D:\Everything
+```
+
+`client.json` is a desktop OAuth client from your own Google Cloud project. Anything you already have on a
+drive isn't downloaded, and every download is checked against Google's MD5 before it gets its name.
+
 To build it you need Blood 0.0.26 and Visual Studio Build Tools with C++, the Windows SDK and Clang:
 
 ```
@@ -143,7 +155,10 @@ It leaves `iclean.exe` and `iclean-ventana.exe` in the `listo` folder.
   between, and nobody else sees your files or your account.
 - **The secure connection is made by `curl.exe`, which ships with Windows.** This is temporary: Blood's
   network cryptography hasn't been audited yet. Once it is, we'll replace it.
-- Credentials stay on your PC, outside the repository.
+- **It asks only for permission to read.** With that permission Iclean can't change or delete anything in
+  your Drive.
+- Credentials stay on your PC, in `%LOCALAPPDATA%\Iclean`, as a file that isn't encrypted.
+  `iclean disconnect drive` deletes it.
 
 ## THE OLD VERSION
 

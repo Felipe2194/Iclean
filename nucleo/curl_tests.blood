@@ -25,3 +25,15 @@ test "los formularios van escapados" {
     let c = iclean.curl.configurar(iclean.curl.Pedido { metodo: "POST", url: "https://x.test", cuerpo: .Formulario { campos: [("code", "4/0 a&b")] } })?
     assert c.contains("data = \"code=4%2F0%20a%26b\"\n")
 }
+
+test "una tanda lleva cada archivo con su destino y no deja colar opciones" {
+    let c = iclean.curl.configurar_tanda([iclean.curl.Bajada { url: "https://x.test/1", destino: "a" }, iclean.curl.Bajada { url: "https://x.test/2", destino: "b" }], "T0K", 8)?
+    assert c.contains("url = \"https://x.test/1\"\noutput = \"a\"\nurl = \"https://x.test/2\"\noutput = \"b\"\n")
+    assert c.contains("parallel-max = \"8\"\n") && c.contains("\nfail\n")
+    let mala = try { let _ = iclean.curl.configurar_tanda([iclean.curl.Bajada { url: "http://x.test/1", destino: "a" }], "T", 8)?; false } catch { iclean.curl.PedidoInvalido {} => true }
+    assert mala
+}
+
+test "lee el resultado de cada descarga aunque lleguen desordenadas o falte alguna" {
+    assert iclean.curl.codigos("@2 404\r\n@0 200\nruido\n@9 200\n", 3) == [200u64, 0u64, 404u64]
+}

@@ -1,0 +1,107 @@
+/// Traer a una carpeta lo que está en Drive y todavía no está ahí ni en los discos elegidos.
+/// Drive solo se lee. Cada descarga se comprueba con la huella que informa Drive antes de tomar
+/// su nombre, y nunca reemplaza un archivo.
+namespace iclean.bajada
+
+/// Cuánto junta una tanda. Después de cada una se guarda el índice, así que si algo se corta se
+/// pierde como mucho una tanda.
+priv const MAX_ARCHIVOS: u64 = 100
+priv const MAX_BYTES: u64 = 1_073_741_824
+
+pub struct Analisis {
+    pub plan: iclean.plan.Plan
+    pub archivos: u64
+    /// Los que Drive no deja comprobar, o archivos del disco que no se pudieron leer.
+    pub ilegibles: u64
+}
+
+pub struct Resultado { pub copiados: u64, pub bytes: u64, pub fallidos: Vec<str> }
+
+/// Qué hay que descargar. `hay` es lo que tiene el destino y `por_copiar` lo que va a llegar desde
+/// los discos: lo que esté en cualquiera de los dos no se descarga. `ix` guarda huellas MD5, que
+/// son las que da Drive.
+pub fn analizar(mut ix: iclean.indice.Indice, archivos: [iclean.drive.Archivo], hay: [iclean.plan.Pieza], por_copiar: [iclean.plan.Copia]) -> iclean.bajada.Analisis needs { std.sys.Fs } {
+    let ilegibles: u64 = 0
+    let nube: Vec<iclean.plan.Pieza> = []
+    for a in archivos {
+        match a.pieza(0) { .Some(p) => nube.push(p), .None => { ilegibles += 1 } }
+    }
+    let futuras: Vec<iclean.plan.Pieza> = []
+    // Las huellas que traen son BLAKE3 y acá no sirven.
+    for p in hay { let q = p.clone(); q.huella = .None; futuras.push(q) }
+    for c in por_copiar { let q = c.desde.clone(); q.huella = .None; q.nombre = c.nombre.clone(); futuras.push(q) }
+    for p in iclean.plan.averiguar(nube, iclean.copia.recordar(ix, futuras)) {
+        match try iclean.disco.huella(p.clave, .Md5) {
+            .Ok(h) => ix.poner(p.clave, h, p.tamano, p.mtime)
+            .Err(_) => { ilegibles += 1 }
+        }
+    }
+    iclean.bajada.Analisis { plan: iclean.plan.planear(nube, iclean.copia.recordar(ix, futuras)), archivos: archivos.len(), ilegibles }
+}
+
+/// El nombre de una descarga a medias. Sale del identificador y no del nombre: curl no maneja bien
+/// los acentos.
+priv fn provisorio(id: str) -> str {
+    let limpio = iclean.categoria.nombre_seguro(id)
+    "${limpio}${iclean.copia.PARTE}"
+}
+
+/// Comprueba una descarga y la pone en su lugar con su fecha.
+priv fn recibir(c: iclean.plan.Copia, parte: str, final_: str) needs { std.sys.Fs } fails { std.sys.IoError, iclean.copia.NoCoincide, iclean.disco.YaExiste } {
+    if !iclean.disco.copia_coincide(parte, c.desde.huella ?? "") { fail iclean.copia.NoCoincide { ruta: c.nombre.clone() } }
+    if c.desde.mtime > 0 {
+        std.sys.Fs.set_times(parte, .Omit, .At { value: std.time.Timestamp { ns: c.desde.mtime.to_i64() * 1_000_000_000 } })?
+    }
+    iclean.copia.asentar(parte)?
+    std.sys.Fs.make_dir_all(iclean.copia.carpeta_de(final_))?
+    if std.sys.Fs.exists(final_)? { fail iclean.disco.YaExiste { ruta: final_.clone() } }
+    std.sys.Fs.rename(parte, final_)?
+}
+
+/// Dónde termina la tanda que empieza en `i`.
+priv fn hasta(copias: [iclean.plan.Copia], i: u64) -> u64 {
+    let j = i
+    let bytes: u64 = 0
+    while j < copias.len() && j - i < MAX_ARCHIVOS && (j == i || bytes + copias[j].desde.tamano <= MAX_BYTES) {
+        bytes += copias[j].desde.tamano
+        j += 1
+    }
+    j
+}
+
+/// Descarga lo que dice el plan. Un archivo que falla se anota y se sigue con el resto.
+pub fn bajar(mut ix: iclean.indice.Indice, plan: iclean.plan.Plan, destino: str, mut s: iclean.sesion.Sesion) -> iclean.bajada.Resultado needs { std.sys.Fs, std.sys.Clock, iclean.red.Red } fails { std.sys.IoError, iclean.nube.FalloDrive } {
+    let r = iclean.bajada.Resultado { copiados: 0, bytes: 0, fallidos: [] }
+    let espera = iclean.disco.unir(iclean.disco.registro(destino), "bajando")
+    std.sys.Fs.make_dir_all(espera)?
+    let i: u64 = 0
+    while i < plan.copiar.len() {
+        let j = hasta(plan.copiar, i)
+        let pedidos: Vec<iclean.curl.Bajada> = []
+        for k in i..j {
+            let id = plan.copiar[k].desde.clave.clone()
+            pedidos.push(iclean.curl.Bajada { url: iclean.drive.url_descarga(id), destino: provisorio(id) })
+        }
+        let token = s.token()?
+        let codigos = iclean.red.Red.bajar(pedidos, token, espera) catch {
+            iclean.red.FalloRed { motivo } => fail iclean.nube.FalloDrive { motivo }
+        }
+        for k in i..j {
+            let c = plan.copiar[k].clone()
+            let parte = iclean.disco.unir(espera, provisorio(c.desde.clave))
+            let final_ = iclean.disco.unir(destino, c.nombre)
+            let puesta: Option<()> = if codigos[k - i] == 200 { try recibir(c, parte, final_) } else { .None }
+            if puesta is .Some(_) {
+                ix.poner(final_, c.desde.huella ?? "", c.desde.tamano, c.desde.mtime)
+                r.copiados += 1
+                r.bytes += c.desde.tamano
+            } else {
+                let _ = (try std.sys.Fs.remove(parte)).ok()
+                r.fallidos.push("${c.nombre} (HTTP ${codigos[k - i]})")
+            }
+        }
+        iclean.disco.guardar_indice(destino, ix)?
+        i = j
+    }
+    r
+}

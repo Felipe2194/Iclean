@@ -1,0 +1,88 @@
+/// La conexión de una persona con su Drive: pedirle permiso a Google en el navegador, recordarlo
+/// y sacar de ahí los permisos cortos que usa cada pedido. En el disco solo queda lo necesario
+/// para renovarlo, en la carpeta de datos de esa persona y nunca junto a las fotos.
+namespace iclean.sesion
+
+/// Fijas a propósito: no se le cree al archivo del cliente a dónde mandar los secretos.
+priv const PERMISOS: str = "https://accounts.google.com/o/oauth2/v2/auth"
+priv const CANJE: str = "https://oauth2.googleapis.com/token"
+
+@derive(std.Json)
+priv struct Instalado { client_id: str, client_secret: str }
+
+/// El archivo que da Google Cloud para una app de escritorio.
+@derive(std.Json)
+priv struct ArchivoCliente { installed: Instalado }
+
+/// Lo que se guarda.
+@derive(std.Json)
+pub struct Guardada {
+    pub client_id: str
+    pub client_secret: str
+    pub refresh_token: str
+}
+
+@derive(std.Json)
+priv struct Canje { access_token: str, expires_in: u64, refresh_token: Option<str> }
+
+pub struct Sesion {
+    priv guardada: iclean.sesion.Guardada
+    priv acceso: str
+    /// Hasta cuándo sirve `acceso`, en segundos.
+    priv vence: u64
+}
+
+priv fn ahora() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
+
+priv fn canjear(move campos: Vec<(str, str)>) -> Canje needs { iclean.red.Red } fails { iclean.nube.FalloDrive } {
+    let r = iclean.red.Red.pedir(iclean.curl.Pedido { metodo: "POST", url: CANJE, cuerpo: .Formulario { campos } }) catch {
+        iclean.red.FalloRed { motivo } => fail iclean.nube.FalloDrive { motivo }
+    }
+    // El cuerpo no se muestra: puede traer secretos.
+    if r.codigo == 400 || r.codigo == 401 { fail iclean.nube.FalloDrive { motivo: "Google no longer accepts this connection; run: iclean connect drive" } }
+    if r.codigo != 200 { fail iclean.nube.FalloDrive { motivo: "Google answered ${r.codigo}" } }
+    std.json.decode<Canje>(r.cuerpo) catch {
+        std.json.Bad { .. } => fail iclean.nube.FalloDrive { motivo: "Google sent an answer that could not be read" }
+    }
+}
+
+/// Lee el archivo de cliente que se descarga de Google Cloud.
+pub fn leer_cliente(texto: str) -> (str, str) fails { std.json.Bad } {
+    let c = std.json.decode<ArchivoCliente>(texto)?
+    (c.installed.client_id.clone(), c.installed.client_secret.clone())
+}
+
+/// La dirección donde la persona acepta. `secreto` queda en este programa; viaja solo su reto.
+pub fn url(cliente: str, puerto: u64, secreto: str, estado: str) -> str {
+    iclean.drive.url_permiso(PERMISOS, cliente, vuelta(puerto), iclean.drive.reto(secreto), estado)
+}
+
+priv fn vuelta(puerto: u64) -> str { "http://127.0.0.1:${puerto}" }
+
+/// Cambia el código que devolvió el navegador por un permiso duradero.
+pub fn terminar(cliente: str, clave: str, puerto: u64, secreto: str, codigo: str) -> iclean.sesion.Guardada needs { iclean.red.Red } fails { iclean.nube.FalloDrive } {
+    let c = canjear([
+        ("client_id", cliente.clone()), ("client_secret", clave.clone()), ("code", codigo.clone()),
+        ("code_verifier", secreto.clone()), ("grant_type", "authorization_code"), ("redirect_uri", vuelta(puerto)),
+    ])?
+    let largo = c.refresh_token ?? ""
+    if largo.is_empty() { fail iclean.nube.FalloDrive { motivo: "Google did not give a lasting permission" } }
+    iclean.sesion.Guardada { client_id: cliente.clone(), client_secret: clave.clone(), refresh_token: largo }
+}
+
+pub fn abrir(g: iclean.sesion.Guardada) -> iclean.sesion.Sesion {
+    iclean.sesion.Sesion { guardada: g.clone(), acceso: "", vence: 0 }
+}
+
+/// Un permiso que sirve por lo menos diez minutos más. Dura cerca de una hora y se renueva solo.
+pub fn Sesion.token(mut s: iclean.sesion.Sesion) -> str needs { iclean.red.Red, std.sys.Clock } fails { iclean.nube.FalloDrive } {
+    if s.acceso.is_empty() || ahora() + 600 > s.vence {
+        let c = canjear([
+            ("client_id", s.guardada.client_id.clone()), ("client_secret", s.guardada.client_secret.clone()),
+            ("refresh_token", s.guardada.refresh_token.clone()), ("grant_type", "refresh_token"),
+        ])?
+        s.acceso = c.access_token.clone()
+        s.vence = ahora() + c.expires_in
+    }
+    s.acceso.clone()
+}

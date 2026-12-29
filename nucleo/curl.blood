@@ -41,6 +41,46 @@ priv fn linea(mut out: str, opcion: str, valor: str) fails { iclean.curl.PedidoI
     out.push("\n")
 }
 
+/// Una descarga dentro de una tanda: de dónde sale y en qué archivo de la carpeta queda.
+pub struct Bajada { pub url: str, pub destino: str }
+
+/// El texto de configuración para bajar varios archivos con un solo `curl`, que reutiliza las
+/// conexiones. Al terminar cada uno escribe `@número código`.
+pub fn configurar_tanda(bajadas: [iclean.curl.Bajada], token: str, a_la_vez: u64) -> str fails { iclean.curl.PedidoInvalido } {
+    let out = "silent\nlocation\ntlsv1.2\nfail\nparallel\nparallel-immediate\n"
+    linea(mut out, "proto", "=https")?
+    linea(mut out, "proto-redir", "=https")?
+    linea(mut out, "parallel-max", "${a_la_vez}")?
+    linea(mut out, "connect-timeout", "20")?
+    linea(mut out, "speed-limit", "1")?
+    linea(mut out, "speed-time", "60")?
+    linea(mut out, "retry", "4")?
+    linea(mut out, "write-out", "%{stderr}@%{urlnum} %{http_code}\\n")?
+    linea(mut out, "header", "Authorization: Bearer ${token}")?
+    for b in bajadas {
+        if !b.url.starts_with("https://") { fail iclean.curl.PedidoInvalido {} }
+        linea(mut out, "url", b.url)?
+        linea(mut out, "output", b.destino)?
+    }
+    out
+}
+
+/// El código HTTP de cada una de las `n` descargas; 0 si no se llegó a saber.
+pub fn codigos(salida: str, n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for _ in 0..n { out.push(0) }
+    for l in salida.split("\n") {
+        let t = l.trim()
+        if t.starts_with("@") {
+            let resto = t[1..t.len()].clone()
+            let partes = resto.split(" ")
+            let i = std.num.parse_u64(partes.get_cloned(0) ?? "") ?? n
+            if i < n { out[i] = std.num.parse_u64(partes.get_cloned(1) ?? "") ?? 0 }
+        }
+    }
+    out
+}
+
 /// El texto de configuración de `p`. Solo acepta `https://`, también al seguir una redirección.
 pub fn configurar(p: iclean.curl.Pedido) -> str fails { iclean.curl.PedidoInvalido } {
     if !p.url.starts_with("https://") { fail iclean.curl.PedidoInvalido {} }

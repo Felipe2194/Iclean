@@ -17,6 +17,7 @@ priv layer DriveFalso: iclean.red.Red needs { std.sys.Fs } {
         }
         iclean.red.Respuesta { codigo: 200, cuerpo: "{\"nextPageToken\":\"2\",\"files\":[{\"id\":\"a\",\"name\":\"a\",\"mimeType\":\"x\"}]}" }
     }
+    fn bajar(_bajadas: [iclean.curl.Bajada], _token: str, _carpeta: str) -> Vec<u64> fails { iclean.red.FalloRed } { [] }
 }
 
 priv fn foto(contenido: str, mio: bool) -> iclean.drive.Archivo {

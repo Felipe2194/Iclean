@@ -14,11 +14,11 @@ priv fn pedir(p: iclean.curl.Pedido) -> str needs { iclean.red.Red } fails { icl
 
 /// Todos los archivos de Drive que no están en la papelera, página por página. Si una página
 /// falla, falla entero: una lista a medias parecería que faltan archivos.
-pub fn listar(token: str) -> Vec<iclean.drive.Archivo> needs { iclean.red.Red } fails { iclean.nube.FalloDrive } {
+pub fn listar(token: str, solo_fotos: bool = false) -> Vec<iclean.drive.Archivo> needs { iclean.red.Red } fails { iclean.nube.FalloDrive } {
     let todos: Vec<iclean.drive.Archivo> = []
     let pagina: Option<str> = .None
     loop {
-        let texto = pedir(iclean.curl.Pedido { url: iclean.drive.url_listar(pagina), token: token.clone() })?
+        let texto = pedir(iclean.curl.Pedido { url: iclean.drive.url_listar(pagina, solo_fotos), token: token.clone() })?
         let p = iclean.drive.leer_pagina(texto) catch {
             std.json.Bad { .. } => fail iclean.nube.FalloDrive { motivo: "Drive mandó una lista que no se entiende" }
         }

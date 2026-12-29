@@ -5,6 +5,6 @@ Package {
     src: "."
     windows: Windows { product: "Iclean", description: "Iclean, linea de ordenes", copyright: "Felipe Giovanardi, licencia MIT" }
     entry: "iclean.ordenes.main"
-    caps: [.Fs, .Stdio, .Env, .Clock, .Scheduler, .Process]
+    caps: [.Fs, .Stdio, .Env, .Clock, .Scheduler, .Process, .Net, .Random]
     deps: [Dep { name: "iclean", caps: [.Fs, .Process, .Scheduler, .Clock] }]
 }

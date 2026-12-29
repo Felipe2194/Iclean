@@ -2,11 +2,15 @@
 /// las respuestas y qué hacer con ellas. La conexión vive en `iclean.red`.
 namespace iclean.drive
 
-pub const PERMISO: str = "https://www.googleapis.com/auth/drive"
+/// Solo leer: con este permiso Iclean no puede cambiar ni borrar nada en Drive. Mandar algo a la
+/// papelera va a necesitar pedir otro, aparte.
+pub const PERMISO: str = "https://www.googleapis.com/auth/drive.readonly"
 pub const API: str = "https://www.googleapis.com/drive/v3"
 
 priv const CAMPOS: str = "nextPageToken,files(id,name,mimeType,size,md5Checksum,modifiedTime,thumbnailLink,ownedByMe)"
 priv const CONSULTA: str = "trashed=false and mimeType!='application/vnd.google-apps.folder'"
+/// Las fotos y los videos propios. Lo que otros compartieron no se copia sin que nadie lo pida.
+priv const CONSULTA_FOTOS: str = "trashed=false and 'me' in owners and (mimeType contains 'image/' or mimeType contains 'video/')"
 
 @derive(std.Json, Eq)
 @std.Json(rename_all: "camelCase")
@@ -140,9 +144,9 @@ priv fn parametro(mut url: str, clave: str, valor: str, primero: bool = false) {
     std.url.encode_component(mut url, valor)
 }
 
-pub fn url_listar(pagina: Option<str>) -> str {
+pub fn url_listar(pagina: Option<str>, solo_fotos: bool = false) -> str {
     let u = "${API}/files"
-    parametro(mut u, "q", CONSULTA, true)
+    parametro(mut u, "q", if solo_fotos { CONSULTA_FOTOS } else { CONSULTA }, true)
     parametro(mut u, "pageSize", "1000")
     parametro(mut u, "fields", CAMPOS)
     if pagina is .Some(p) { parametro(mut u, "pageToken", p) }
@@ -166,6 +170,22 @@ pub fn url_exportar(id: str, f: iclean.drive.Formato) -> str {
     u.push("/export")
     parametro(mut u, "mimeType", f.mime(), true)
     u
+}
+
+/// Un nombre de Drive que Windows acepta. Windows descarta los puntos y espacios del final.
+priv fn nombre_local(nombre: str) -> str {
+    let n = iclean.categoria.nombre_seguro(nombre)
+    while n.ends_with(".") || n.ends_with(" ") { n = n[0..n.len() - 1].clone() }
+    if n.is_empty() { "_" } else { n }
+}
+
+/// `a` como la entiende el plan. `.None` si Drive no da su huella: no habría cómo comprobarla.
+pub fn Archivo.pieza(a: iclean.drive.Archivo, lugar: u64) -> Option<iclean.plan.Pieza> {
+    let md5 = (a.md5_checksum ?? "").clone()
+    if md5.is_empty() || a.size is .None { return .None }
+    let fecha: Option<std.time.Timestamp> = try std.time.parse_rfc3339(a.modified_time ?? "")
+    let mtime: u64 = match fecha { .Some(t) => if t.ns > 0 { (t.ns / 1_000_000_000).to_u64() } else { 0 }, .None => 0 }
+    .Some(iclean.plan.Pieza { lugar, clave: a.id.clone(), nombre: nombre_local(a.name), tamano: a.bytes(), mtime, huella: .Some(md5), cerca: false })
 }
 
 // ---------- inicio de sesión (OAuth con PKCE) ----------

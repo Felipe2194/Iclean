@@ -1,0 +1,92 @@
+namespace iclean.bajada_tests
+
+/// Un Drive de mentira. "rota" llega cambiada y "falta" no llega.
+priv layer DriveFalso: iclean.red.Red needs { std.sys.Fs } {
+    fn pedir(p: iclean.curl.Pedido) -> iclean.red.Respuesta fails { iclean.red.FalloRed } {
+        if p.url != "https://oauth2.googleapis.com/token" { return iclean.red.Respuesta { codigo: 404, cuerpo: "" } }
+        iclean.red.Respuesta { codigo: 200, cuerpo: "{\"access_token\":\"T\",\"expires_in\":3599,\"refresh_token\":\"R\",\"scope\":\"x\"}" }
+    }
+    fn bajar(bajadas: [iclean.curl.Bajada], token: str, carpeta: str) -> Vec<u64> fails { iclean.red.FalloRed } {
+        let out: Vec<u64> = []
+        for b in bajadas {
+            let id = b.destino.split(".").get_cloned(0) ?? ""
+            if token != "T" || id == "falta" { out.push(404) } else {
+                let _ = try std.sys.write_text(iclean.disco.unir(carpeta, b.destino), if id == "rota" { "xxxxx" } else { "foto ${id}" })
+                out.push(200)
+            }
+        }
+        out
+    }
+}
+
+priv fn f(id: str, nombre: str, contenido: str) -> iclean.drive.Archivo {
+    iclean.drive.Archivo {
+        id: id.clone(), name: nombre.clone(), mime_type: "image/jpeg", size: .Some("${contenido.len()}"),
+        md5_checksum: .Some(std.enc.hex_str(std.crypto.md5(contenido))), modified_time: .Some("2024-05-01T10:00:00.000Z"), thumbnail_link: .None, owned_by_me: .Some(true),
+    }
+}
+
+priv fn sesion() -> iclean.sesion.Sesion { iclean.sesion.abrir(iclean.sesion.Guardada { client_id: "c", client_secret: "s", refresh_token: "R" }) }
+
+test "baja solo lo que no esta en ningun lado y la segunda vez no baja nada" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, DriveFalso } {
+        std.sys.Fs.make_dir_all("/disco")?
+        std.sys.Fs.make_dir_all("/todo")?
+        std.sys.write_text("/disco/mia.jpg", "foto a")?
+        std.sys.write_text("/todo/otra.jpg", "foto b")?
+        let ix = iclean.indice.vacio()
+        let local = iclean.copia.analizar(mut ix, ["/disco"], "/todo")?
+        let lista = [f("a", "a.jpg", "foto a"), f("b", "b.jpg", "foto b"), f("c", "mia.jpg", "foto c"), f("d", "igual.jpg", "foto c")]
+        let m = iclean.indice.vacio()
+        let d = iclean.bajada.analizar(mut m, lista, local.hay, local.plan.copiar)
+        assert d.archivos == 4 && d.plan.copiar.len() == 1 && d.plan.ya_estan == 2 && d.plan.repetidas == 1
+        // No pisa el nombre que va a usar la que viene del disco.
+        assert d.plan.copiar[0].nombre == "mia (2).jpg"
+        let s = sesion()
+        let r = iclean.bajada.bajar(mut m, d.plan, "/todo", mut s)?
+        assert r.copiados == 1 && r.fallidos.is_empty()
+        assert std.sys.Fs.read_text("/todo/mia (2).jpg")? == "foto c"
+        assert std.sys.Fs.list("/todo/_Registro/bajando")?.is_empty()
+        let ix2 = iclean.indice.vacio()
+        let otra = iclean.copia.analizar(mut ix2, [], "/todo")?
+        let m2 = iclean.disco.abrir_indice("/todo")?
+        assert iclean.bajada.analizar(mut m2, [f("c", "mia.jpg", "foto c")], otra.hay, []).plan.copiar.is_empty()
+    }
+}
+
+test "una descarga danada o que falta no queda guardada y no frena a las demas" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, DriveFalso } {
+        let ix = iclean.indice.vacio()
+        let d = iclean.bajada.analizar(mut ix, [f("rota", "r.jpg", "buena"), f("falta", "f.jpg", "foto falta"), f("c", "c.jpg", "foto c")], [], [])
+        let s = sesion()
+        let r = iclean.bajada.bajar(mut ix, d.plan, "/todo", mut s)?
+        assert r.copiados == 1 && r.fallidos.len() == 2
+        assert !std.sys.Fs.exists("/todo/r.jpg")? && !std.sys.Fs.exists("/todo/f.jpg")? && std.sys.Fs.exists("/todo/c.jpg")?
+        assert std.sys.Fs.list("/todo/_Registro/bajando")?.is_empty()
+    }
+}
+
+test "lo que Drive no deja comprobar no se baja, y se avisa" {
+    provide { std.sys.MemFs } {
+        let a = f("a", "a.jpg", "foto a")
+        a.md5_checksum = .None
+        let ix = iclean.indice.vacio()
+        let d = iclean.bajada.analizar(mut ix, [a], [], [])
+        assert d.plan.copiar.is_empty() && d.ilegibles == 1
+    }
+}
+
+test "los nombres de Drive quedan aceptables para Windows, con su fecha" {
+    let p = f("a", "../viaje: 1?. ", "x").pieza(0) ?? iclean.plan.Pieza { lugar: 0, clave: "", nombre: "", tamano: 0, mtime: 0, huella: .None, cerca: false }
+    assert p.nombre == ".._viaje_ 1_" && p.mtime == 1714557600 && !p.cerca
+}
+
+test "solo pide permiso para leer y guarda lo que da Google" {
+    let u = iclean.sesion.url("cli", 5000, "secreto", "est")
+    assert u.starts_with("https://accounts.google.com/") && u.contains("drive.readonly&") && u.contains("state=est") && !u.contains("secreto")
+    let par = iclean.sesion.leer_cliente("{\"installed\":{\"client_id\":\"c\",\"project_id\":\"p\",\"client_secret\":\"s\",\"redirect_uris\":[\"http://localhost\"]}}")?
+    assert par.0 == "c" && par.1 == "s"
+    provide { std.sys.MemFs, DriveFalso } {
+        assert iclean.sesion.terminar("c", "s", 5000, "secreto", "codigo")?.refresh_token == "R"
+    }
+}

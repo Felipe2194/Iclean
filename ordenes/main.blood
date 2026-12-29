@@ -4,9 +4,104 @@ namespace iclean.ordenes
 /// Los grupos que se listan; el total de lo recuperable cuenta todos.
 priv const MAX_GRUPOS: u64 = 200
 
-priv const AYUDA: str = "usage:\n  iclean dupes FOLDER                     find exact duplicates; changes nothing\n  iclean plan SOURCE [MORE..] DESTINATION  show what would be copied; writes nothing\n  iclean copy SOURCE [MORE..] DESTINATION  merge the sources into DESTINATION, one copy of each file\n  iclean index LIBRARY [MORE..]           update _Registro/index.json\n"
+priv const AYUDA: str = "usage:\n  iclean dupes FOLDER                     find exact duplicates; changes nothing\n  iclean plan SOURCE [MORE..] DESTINATION  show what would be copied; writes nothing\n  iclean copy SOURCE [MORE..] DESTINATION  merge the sources into DESTINATION, one copy of each file\n  iclean connect drive CLIENT.json         ask Google for read-only access, in your browser\n  iclean disconnect drive                  forget that access on this PC\n\n  SOURCE is a folder, or drive: for your photos and videos in Google Drive\n\n  iclean index LIBRARY [MORE..]           update _Registro/index.json\n"
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+/// Cómo se nombra a Google Drive donde iría una carpeta.
+priv const DRIVE: str = "drive:"
+
+priv fn conexion(orden: str, donde: str, cliente: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Random, std.tasks.Tasks, iclean.red.Red } {
+    if donde != "drive" || (orden == "connect" && cliente.is_empty()) {
+        std.sys.Stdio.eprintln(AYUDA)
+        return 2
+    }
+    let motivo = try {
+        if orden == "connect" { iclean.conexion.conectar(cliente)? } else { iclean.conexion.olvidar()? }
+        ""
+    } catch {
+        iclean.conexion.Problema { motivo } => motivo
+        iclean.nube.FalloDrive { motivo } => motivo
+        std.sys.IoError { .. } => "Windows did not allow it"
+    }
+    if !motivo.is_empty() {
+        std.sys.Stdio.eprintln("not done: ${motivo}")
+        return 1
+    }
+    let _ = (try std.sys.Stdio.write_out(if orden == "connect" { "Google Drive connected, read only.\n" } else { "Google Drive forgotten on this PC. To revoke it too: https://myaccount.google.com/connections\n" })).ok()
+    0
+}
+
+/// Junta carpetas y Drive en `destino`. Con `hacer` en falso solo cuenta qué pasaría.
+priv fn juntar(origenes: [str], destino: str, hacer: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.tasks.Tasks, iclean.red.Red } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let reloj = std.time.Timer.start()
+    let carpetas: Vec<str> = []
+    let con_drive = false
+    for o in origenes {
+        if o == DRIVE { con_drive = true } else {
+            if !std.sys.Fs.exists(o)? {
+                std.sys.Stdio.eprintln("folder not found: ${o}")
+                return 1
+            }
+            carpetas.push(o.clone())
+        }
+    }
+    if destino == DRIVE {
+        std.sys.Stdio.eprintln("copying into Google Drive is not ready yet")
+        return 1
+    }
+    let ix = iclean.disco.abrir_huellas(destino)
+    let a = iclean.copia.analizar(mut ix, carpetas, destino) catch {
+        iclean.copia.Encimadas { origen, destino } => {
+            std.sys.Stdio.eprintln("one folder is inside the other: ${origen} and ${destino}")
+            return 1
+        }
+    }
+    std.sys.Stdio.write_out("files=${a.archivos} to_copy=${a.plan.copiar.len()} bytes=${a.plan.bytes} duplicates=${a.plan.repetidas} already_there=${a.plan.ya_estan} unreadable=${a.ilegibles} ms=${reloj.elapsed_ms()}\n")?
+    let bien = true
+    let problema = try {
+        // Drive se mira antes de copiar nada: si no responde, se sabe al principio.
+        let ix5 = iclean.indice.vacio()
+        let d: Option<iclean.bajada.Analisis> = .None
+        let s: Option<iclean.sesion.Sesion> = .None
+        if con_drive {
+            ix5 = iclean.disco.abrir_indice(destino)?
+            let sesion = iclean.conexion.abrir()?
+            let lista = iclean.nube.listar(sesion.token()?, true)?
+            let b = iclean.bajada.analizar(mut ix5, lista, a.hay, a.plan.copiar)
+            std.sys.Stdio.write_out("drive_files=${b.archivos} to_download=${b.plan.copiar.len()} bytes=${b.plan.bytes} duplicates=${b.plan.repetidas} already_there=${b.plan.ya_estan} unreadable=${b.ilegibles} ms=${reloj.elapsed_ms()}\n")?
+            d = .Some(b)
+            s = .Some(sesion)
+        }
+        if hacer {
+            let r = iclean.copia.copiar(mut ix, a.plan, destino)?
+            for f in r.fallidos { std.sys.Stdio.eprintln("could not copy: ${f}") }
+            std.sys.Stdio.write_out("copied=${r.copiados} bytes=${r.bytes} failed=${r.fallidos.len()} ms=${reloj.elapsed_ms()}\n")?
+            let t = r.tiempos
+            std.sys.Stdio.write_out("stages_ms read=${t.leer / 1_000_000} hash=${t.huella / 1_000_000} write=${t.escribir / 1_000_000} verify_wait=${t.releer / 1_000_000} rename=${t.nombrar / 1_000_000} flush=${t.asentar / 1_000_000}\n")?
+            bien = r.fallidos.is_empty()
+            if d is .Some(b) {
+                if s is .Some(sesion) {
+                    let viva = sesion.clone()
+                    let x = iclean.bajada.bajar(mut ix5, b.plan, destino, mut viva)?
+                    for f in x.fallidos { std.sys.Stdio.eprintln("could not download: ${f}") }
+                    std.sys.Stdio.write_out("downloaded=${x.copiados} bytes=${x.bytes} failed=${x.fallidos.len()} ms=${reloj.elapsed_ms()}\n")?
+                    bien = bien && x.fallidos.is_empty()
+                }
+            }
+        }
+        ""
+    } catch {
+        iclean.conexion.Problema { motivo } => motivo
+        iclean.nube.FalloDrive { motivo } => motivo
+        _ => ?
+    }
+    if !problema.is_empty() {
+        std.sys.Stdio.eprintln("Google Drive: ${problema}")
+        bien = false
+    }
+    if bien { 0 } else { 1 }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let args = std.os.args()
     let orden = args.get_cloned(0) ?? ""
     let carpeta = args.get_cloned(1) ?? ""
@@ -14,12 +109,15 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Cloc
         std.sys.Stdio.write_out(AYUDA)?
         return 2
     }
-    if !std.sys.Fs.exists(carpeta)? {
+    if orden == "connect" || orden == "disconnect" {
+        provide { std.tasks.PoolTasks, iclean.red.ConCurl } { return conexion(orden, carpeta, args.get_cloned(2) ?? "") }
+    }
+    if carpeta != DRIVE && !std.sys.Fs.exists(carpeta)? {
         std.sys.Stdio.eprintln("folder not found: ${carpeta}")
         return 1
     }
     let reloj = std.time.Timer.start()
-    provide { std.tasks.PoolTasks } {
+    provide { std.tasks.PoolTasks, iclean.red.ConCurl } {
         match orden {
             "dupes" | "duplicados" => {
                 let d = iclean.disco.buscar_duplicados(carpeta)
@@ -47,29 +145,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Cloc
                     std.sys.Stdio.write_out(AYUDA)?
                     return 2
                 }
-                let destino = args.get_cloned(args.len() - 1) ?? ""
-                let origenes = args.view_of()[1..args.len() - 1]
-                for o in origenes {
-                    if !std.sys.Fs.exists(o)? {
-                        std.sys.Stdio.eprintln("folder not found: ${o}")
-                        return 1
-                    }
-                }
-                let ix = iclean.disco.abrir_huellas(destino)
-                let a = iclean.copia.analizar(mut ix, origenes, destino) catch {
-                    iclean.copia.Encimadas { origen, destino } => {
-                        std.sys.Stdio.eprintln("one folder is inside the other: ${origen} and ${destino}")
-                        return 1
-                    }
-                }
-                std.sys.Stdio.write_out("files=${a.archivos} to_copy=${a.plan.copiar.len()} bytes=${a.plan.bytes} duplicates=${a.plan.repetidas} already_there=${a.plan.ya_estan} unreadable=${a.ilegibles} ms=${reloj.elapsed_ms()}\n")?
-                if orden == "plan" || orden == "analizar" { return 0 }
-                let r = iclean.copia.copiar(mut ix, a.plan, destino)?
-                for f in r.fallidos { std.sys.Stdio.eprintln("could not copy: ${f}") }
-                std.sys.Stdio.write_out("copied=${r.copiados} bytes=${r.bytes} failed=${r.fallidos.len()} ms=${reloj.elapsed_ms()}\n")?
-                let t = r.tiempos
-                std.sys.Stdio.write_out("stages_ms read=${t.leer / 1_000_000} hash=${t.huella / 1_000_000} write=${t.escribir / 1_000_000} verify_wait=${t.releer / 1_000_000} rename=${t.nombrar / 1_000_000} flush=${t.asentar / 1_000_000}\n")?
-                if r.fallidos.is_empty() { 0 } else { 1 }
+                juntar(args.view_of()[1..args.len() - 1], args.get_cloned(args.len() - 1) ?? "", orden == "copy" || orden == "copiar")?
             }
             _ => {
                 std.sys.Stdio.write_out(AYUDA)?

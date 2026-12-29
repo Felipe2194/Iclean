@@ -1,0 +1,101 @@
+/// Conectar y desconectar Google Drive. La persona acepta en su navegador; acá solo se espera la
+/// respuesta en una puerta de este PC (127.0.0.1) que nadie de afuera puede alcanzar.
+namespace iclean.conexion
+
+pub struct Problema { pub motivo: str }
+
+priv const ESPERA: std.time.Duration = std.time.seconds(300)
+
+/// Dónde se guarda la conexión: la carpeta de datos de esta persona en Windows.
+priv fn carpeta() -> str needs { std.sys.Env } fails { iclean.conexion.Problema } {
+    match std.sys.Env.var("LOCALAPPDATA") {
+        .Some(d) => iclean.disco.unir(d, "Iclean")
+        .None => fail iclean.conexion.Problema { motivo: "LOCALAPPDATA is not set" }
+    }
+}
+
+priv fn archivo() -> str needs { std.sys.Env } fails { iclean.conexion.Problema } { iclean.disco.unir(carpeta()?, "drive.json") }
+
+pub fn abrir() -> iclean.sesion.Sesion needs { std.sys.Env, std.sys.Fs } fails { iclean.conexion.Problema } {
+    let texto: Option<str> = try std.sys.Fs.read_text(archivo()?)
+    let t = match texto { .Some(x) => x, .None => fail iclean.conexion.Problema { motivo: "Google Drive is not connected; run: iclean connect drive CLIENT.json" } }
+    let g = std.json.decode<iclean.sesion.Guardada>(t) catch {
+        std.json.Bad { .. } => fail iclean.conexion.Problema { motivo: "the saved connection is damaged; run: iclean connect drive CLIENT.json" }
+    }
+    iclean.sesion.abrir(g)
+}
+
+/// Olvida la conexión en este PC.
+pub fn olvidar() needs { std.sys.Env, std.sys.Fs } fails { iclean.conexion.Problema, std.sys.IoError } {
+    let a = archivo()?
+    if std.sys.Fs.exists(a)? { std.sys.Fs.remove(a)? }
+}
+
+priv fn azar() -> str needs { std.sys.Random } fails { iclean.conexion.Problema } {
+    let b = std.sys.Random.bytes(32) catch { std.os.Errno { .. } => fail iclean.conexion.Problema { motivo: "Windows gave no random numbers" } }
+    std.enc.base64_str(b, std.enc.Base64.UrlNoPad)
+}
+
+/// La primera línea de un pedido del navegador, o vacío si no mandó nada entendible.
+priv fn primera_linea(fd: std.os.Fd) -> str needs { std.sys.Net } {
+    let b = std.bytes.Bytes.with_capacity(8192)
+    let _ = (try std.sys.Net.recv_upto(fd, mut b, 8192)).ok()
+    let texto = std.text.from_utf8_lossy(b.view_of())
+    texto.split("\r\n").get_cloned(0) ?? ""
+}
+
+priv fn responder(fd: std.os.Fd, mensaje: str) needs { std.sys.Net } {
+    let html = "<!doctype html><meta charset=utf-8><title>iclean</title><body style='background:#0a0a0a;color:#f2f2f2;font:20px monospace;padding:15vh 10vw'><h1>iclean</h1><p>${mensaje}</p>"
+    let r = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${html.len()}\r\nConnection: close\r\nReferrer-Policy: no-referrer\r\n\r\n${html}"
+    let _ = (try std.sys.Net.send(fd, std.bytes.of_str(r))).ok()
+}
+
+/// Espera la respuesta de Google. Los pedidos que no traen nuestro `estado` se ignoran: pueden ser
+/// del propio navegador o de otra página.
+priv fn esperar(oido: std.os.Fd, estado: str) -> str needs { std.sys.Net } fails { iclean.conexion.Problema, std.sys.IoError } {
+    loop {
+        let fd = std.sys.Net.accept(oido)?
+        defer std.sys.Net.close_quiet(move fd)
+        let linea = primera_linea(fd)
+        let partes = linea.split("?")
+        let q = (partes.get_cloned(1) ?? "").split(" ").get_cloned(0) ?? ""
+        if (std.url.query_param(q, "state") ?? "") != estado {
+            responder(fd, "Nothing to see here.")
+        } else {
+            let codigo = try {
+                Result<str, str>.Ok(iclean.drive.codigo_de(linea, estado)?)
+            } catch { iclean.drive.RespuestaMala { motivo } => .Err(motivo) }
+            match codigo {
+                .Ok(c) => { responder(fd, "Google said yes. You can close this tab and go back to iclean."); return c.clone() }
+                .Err(m) => { responder(fd, "Not connected."); fail iclean.conexion.Problema { motivo: m.clone() } }
+            }
+        }
+    }
+}
+
+/// Abre el navegador, espera el permiso y lo guarda. `cliente` es el archivo de Google Cloud.
+pub fn conectar(cliente: str) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Random, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, iclean.red.Red } fails { iclean.conexion.Problema, std.sys.IoError, iclean.nube.FalloDrive } {
+    let texto: Option<str> = try std.sys.Fs.read_text(cliente)
+    let t = match texto { .Some(x) => x, .None => fail iclean.conexion.Problema { motivo: "could not read ${cliente}" } }
+    let par = iclean.sesion.leer_cliente(t) catch {
+        std.json.Bad { .. } => fail iclean.conexion.Problema { motivo: "that is not a Google desktop client file" }
+    }
+    let donde = carpeta()?
+    let secreto = azar()?
+    let estado = azar()?
+    let oido = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 8 })?
+    defer std.sys.Net.close_quiet(move oido)
+    let puerto = std.sys.Net.local_port(oido)?.to_u64()
+    std.sys.Stdio.write_out("Opening your browser. Accept there; iclean only asks to read.\n")?
+    let cmd = std.sys.command("C:\\Windows\\System32\\rundll32.exe")
+    cmd.args = ["url.dll,FileProtocolHandler", iclean.sesion.url(par.0, puerto, secreto, estado)]
+    let hijo = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    let _ = (move hijo).close()?
+    let codigo = with_timeout(ESPERA) { esperar(oido, estado)? } catch {
+        std.tasks.Timeout {} => fail iclean.conexion.Problema { motivo: "nobody accepted within five minutes" }
+        _ => ?
+    }
+    let g = iclean.sesion.terminar(par.0, par.1, puerto, secreto, codigo)?
+    std.sys.Fs.make_dir_all(donde)?
+    std.sys.Fs.write_atomic(archivo()?, std.json.encode(g))?
+}

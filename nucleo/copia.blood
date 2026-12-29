@@ -3,7 +3,7 @@
 namespace iclean.copia
 
 /// Cómo termina el nombre de una copia a medias. Si algo se corta, se reconoce y se rehace.
-priv const PARTE: str = ".iclean-parte"
+pub const PARTE: str = ".iclean-parte"
 /// De a cuánto se lee y se escribe un archivo grande. Con origen y destino en el mismo disco, un
 /// bloque grande evita que el brazo vaya y venga todo el tiempo.
 priv const TROZO: u64 = 67_108_864
@@ -19,6 +19,8 @@ pub struct Encimadas { pub origen: str, pub destino: str }
 
 pub struct Analisis {
     pub plan: iclean.plan.Plan
+    /// Lo que ya hay en el destino.
+    pub hay: Vec<iclean.plan.Pieza>
     pub archivos: u64
     pub ilegibles: u64
 }
@@ -71,7 +73,7 @@ priv fn listar(lugar: u64, raiz: str) -> Listado needs { std.sys.Fs } {
 }
 
 /// Completa las huellas con lo que el índice ya sabe.
-priv fn recordar(ix: iclean.indice.Indice, piezas: [iclean.plan.Pieza]) -> Vec<iclean.plan.Pieza> {
+pub fn recordar(ix: iclean.indice.Indice, piezas: [iclean.plan.Pieza]) -> Vec<iclean.plan.Pieza> {
     let out: Vec<iclean.plan.Pieza> = []
     for p in piezas {
         let q = p.clone()
@@ -106,7 +108,7 @@ pub fn analizar(mut ix: iclean.indice.Indice, origenes: [str], destino: str) -> 
             .Err(_) => { ilegibles += 1 }
         }
     }
-    iclean.copia.Analisis { plan: iclean.plan.planear(recordar(ix, fuentes), recordar(ix, hay)), archivos: fuentes.len(), ilegibles }
+    iclean.copia.Analisis { plan: iclean.plan.planear(recordar(ix, fuentes), recordar(ix, hay)), hay, archivos: fuentes.len(), ilegibles }
 }
 
 /// La copia no quedó igual al original, o el original no se pudo leer entero.
@@ -180,7 +182,7 @@ priv fn volcar(de: str, a: str, trozo_max: u64, mut t: iclean.copia.Tiempos) -> 
     std.enc.hex_32(suma.finish())
 }
 
-priv fn carpeta_de(ruta: str) -> str { std.path.parent_in(std.path.host_flavor(), ruta) ?? "." }
+pub fn carpeta_de(ruta: str) -> str { std.path.parent_in(std.path.host_flavor(), ruta) ?? "." }
 
 /// Una copia escrita con su nombre provisorio, con la huella de lo que se leyó del original.
 /// `releida` si ya se comprobó bloque por bloque mientras se copiaba.
@@ -227,7 +229,7 @@ priv fn descargar(x: Cargada, mut t: iclean.copia.Tiempos) needs { std.sys.Fs, s
 priv struct Hecha { copia: iclean.plan.Copia, ruta: str, huella: str }
 
 /// Obliga al disco a guardar de verdad `ruta`, y no solo en la memoria de Windows.
-priv fn asentar(ruta: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn asentar(ruta: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(ruta, .ReadWrite)?
     defer std.sys.Fs.close_quiet(move fd)
     std.sys.Fs.sync(fd, .Ordered)?
