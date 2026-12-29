@@ -1,0 +1,72 @@
+/// Las operaciones sobre Drive: listar, bajar comprobando y mandar a la papelera. Funcionan igual
+/// con la red de verdad que con la de mentira de las pruebas.
+namespace iclean.nube
+
+pub struct FalloDrive { pub motivo: str }
+
+priv fn pedir(p: iclean.curl.Pedido) -> str needs { iclean.red.Red } fails { iclean.nube.FalloDrive } {
+    let r = iclean.red.Red.pedir(p) catch {
+        iclean.red.FalloRed { motivo } => fail iclean.nube.FalloDrive { motivo }
+    }
+    if r.codigo < 200 || r.codigo > 299 { fail iclean.nube.FalloDrive { motivo: "Drive respondió ${r.codigo}" } }
+    r.cuerpo
+}
+
+/// Todos los archivos de Drive que no están en la papelera, página por página. Si una página
+/// falla, falla entero: una lista a medias parecería que faltan archivos.
+pub fn listar(token: str) -> Vec<iclean.drive.Archivo> needs { iclean.red.Red } fails { iclean.nube.FalloDrive } {
+    let todos: Vec<iclean.drive.Archivo> = []
+    let pagina: Option<str> = .None
+    loop {
+        let texto = pedir(iclean.curl.Pedido { url: iclean.drive.url_listar(pagina), token: token.clone() })?
+        let p = iclean.drive.leer_pagina(texto) catch {
+            std.json.Bad { .. } => fail iclean.nube.FalloDrive { motivo: "Drive mandó una lista que no se entiende" }
+        }
+        for a in p.files { todos.push(a.clone()) }
+        pagina = p.next_page_token.clone()
+        if pagina is .None { break }
+    }
+    todos
+}
+
+/// Baja `a` a `carpeta` y lo coloca solo si su MD5 es el que dice Drive. Si no coincide borra la
+/// descarga a medias, que es suya, y falla.
+pub fn bajar(token: str, a: iclean.drive.Archivo, carpeta: str) -> str needs { iclean.red.Red, std.sys.Fs } fails { iclean.nube.FalloDrive } {
+    let md5 = a.md5_checksum ?? ""
+    if md5.is_empty() { fail iclean.nube.FalloDrive { motivo: "el archivo no tiene huella para comprobarlo" } }
+    let id = iclean.categoria.nombre_seguro(a.id)
+    let nombre = "${id}.iclean-part"
+    let parte = iclean.disco.unir(carpeta, nombre)
+    let listo = try {
+        std.sys.Fs.make_dir_all(carpeta)?
+        let _ = pedir(iclean.curl.Pedido {
+            url: iclean.drive.url_descarga(a.id), token: token.clone(), carpeta: carpeta.clone(), destino: nombre.clone(), segundos: 0,
+        })?
+        if !iclean.disco.copia_coincide(parte, md5) { fail iclean.nube.FalloDrive { motivo: "la descarga no coincide con la huella de Drive" } }
+        Result<str, str>.Ok(iclean.disco.colocar(parte, carpeta, id, a.name)?)
+    } catch {
+        iclean.nube.FalloDrive { motivo } => .Err(motivo)
+        iclean.disco.YaExiste { ruta } => .Err("ya existe ${ruta}")
+        std.sys.IoError { .. } => .Err("no se pudo escribir en ${carpeta}")
+    }
+    match listo {
+        .Ok(ruta) => ruta.clone()
+        .Err(motivo) => {
+            let _ = try std.sys.Fs.remove(parte)
+            fail iclean.nube.FalloDrive { motivo: motivo.clone() }
+        }
+    }
+}
+
+/// Manda `a` a la papelera de Drive, de donde se recupera unos 30 días. Antes relee `copia`
+/// entera: sin una copia local que coincida en este momento, Drive no se toca.
+pub fn a_la_papelera(token: str, a: iclean.drive.Archivo, copia: str) needs { iclean.red.Red, std.sys.Fs } fails { iclean.nube.FalloDrive } {
+    if !a.es_mio() { fail iclean.nube.FalloDrive { motivo: "el archivo es de otra persona" } }
+    let md5 = a.md5_checksum ?? ""
+    if md5.is_empty() || !iclean.disco.copia_coincide(copia, md5) {
+        fail iclean.nube.FalloDrive { motivo: "la copia local ya no coincide; no se tocó Drive" }
+    }
+    let _ = pedir(iclean.curl.Pedido {
+        metodo: "PATCH", url: iclean.drive.url_archivo(a.id), token: token.clone(), cuerpo: .Json { texto: "{\"trashed\":true}" },
+    })?
+}

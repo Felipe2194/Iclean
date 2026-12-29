@@ -1,0 +1,51 @@
+/// Dónde va cada archivo dentro de la biblioteca. Todo es puro: solo nombres, nunca disco.
+namespace iclean.categoria
+
+/// Los orígenes que guarda la biblioteca, uno por carpeta.
+pub const ORIGENES: [str; 2] = ["iCloud", "Drive"]
+
+/// Las carpetas que hay dentro de cada origen.
+pub const CARPETAS: [str; 5] = ["Fotos", "Videos", "Documentos", "Audio", "Otros"]
+
+/// La extensión de `nombre` en minúsculas, o `""` si no tiene.
+pub fn extension(nombre: str) -> str {
+    let i = nombre.len()
+    while i > 0 {
+        i -= 1
+        let b = nombre.byte(i)
+        if b == '/' || b == '\\' { return "" }
+        if b == '.' {
+            if i == 0 { return "" }
+            let ext = nombre[i + 1..nombre.len()].clone()
+            return std.text.ascii_lower_str(ext)
+        }
+    }
+    ""
+}
+
+/// La carpeta que le toca a `nombre` según su extensión.
+pub fn de(nombre: str) -> str {
+    match extension(nombre) {
+        "jpg" | "jpeg" | "png" | "heic" | "heif" | "webp" | "gif" | "bmp" | "tif" | "tiff" | "raw" | "dng" | "cr2" | "nef" | "arw" => "Fotos"
+        "mov" | "mp4" | "m4v" | "avi" | "mkv" | "3gp" | "wmv" => "Videos"
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "odt" | "csv" | "rtf" | "pages" | "numbers" | "key" => "Documentos"
+        "mp3" | "m4a" | "wav" | "aac" | "flac" | "ogg" => "Audio"
+        _ => "Otros"
+    }
+}
+
+/// `nombre` sin los caracteres que Windows no acepta en un archivo; cada uno pasa a ser `_`.
+pub fn nombre_seguro(nombre: str) -> str {
+    let out: Vec<u8> = []
+    for i in 0..nombre.len() {
+        let b = nombre.byte(i)
+        let malo = b < 32 || b == 127 || b == '<' || b == '>' || b == ':' || b == '"' || b == '/' || b == '\\' || b == '|' || b == '?' || b == '*'
+        out.push(if malo { '_' } else { b })
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Archivos que el índice nunca mira: descargas a medias y los de sistema.
+pub fn se_ignora(nombre: str) -> bool {
+    nombre.ends_with(".iclean-part") || std.text.ascii_lower_str(nombre) == "desktop.ini"
+}

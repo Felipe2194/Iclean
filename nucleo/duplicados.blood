@@ -1,0 +1,63 @@
+/// Duplicados exactos: primero se agrupa por tamaño, que no cuesta nada, y solo se lee el
+/// contenido de los que empatan.
+namespace iclean.duplicados
+
+@derive(Eq, Show)
+pub struct Archivo {
+    pub ruta: str
+    pub tamano: u64
+}
+
+/// Copias idénticas de un mismo contenido.
+pub struct Grupo {
+    pub huella: str
+    pub tamano: u64
+    pub rutas: Vec<str>
+}
+
+/// Lo que se libera dejando una sola copia.
+pub fn Grupo.recuperable(g: iclean.duplicados.Grupo) -> u64 {
+    if g.rutas.is_empty() { 0 } else { g.tamano * (g.rutas.len() - 1) }
+}
+
+/// Los archivos que comparten tamaño con otro. Los vacíos no cuentan.
+pub fn candidatos(archivos: [iclean.duplicados.Archivo]) -> Vec<iclean.duplicados.Archivo> {
+    let cuantos: Map<u64, u64> = Map.new()
+    for a in archivos { cuantos.insert(a.tamano, (cuantos.lookup(a.tamano) ?? 0) + 1) }
+    let out: Vec<iclean.duplicados.Archivo> = []
+    for a in archivos {
+        if a.tamano > 0 && (cuantos.lookup(a.tamano) ?? 0) > 1 { out.push(a.clone()) }
+    }
+    out
+}
+
+/// Junta por contenido los archivos ya leídos. `huellas[i]` es la de `archivos[i]`, o `.None` si
+/// no se pudo leer. Primero salen los grupos que más espacio liberan.
+pub fn agrupar(archivos: [iclean.duplicados.Archivo], huellas: [Option<str>]) -> Vec<iclean.duplicados.Grupo> requires archivos.len == huellas.len {
+    let lugar: Map<str, u64> = Map.new()
+    let grupos: Vec<iclean.duplicados.Grupo> = []
+    for i in 0..archivos.len() {
+        if huellas[i] is .Some(h) {
+            let k = "${h}:${archivos[i].tamano}"
+            match lugar.lookup(k) {
+                .Some(j) => grupos[j].rutas.push(archivos[i].ruta.clone())
+                .None => {
+                    lugar.insert(k, grupos.len())
+                    grupos.push(iclean.duplicados.Grupo { huella: h.clone(), tamano: archivos[i].tamano, rutas: [archivos[i].ruta.clone()] })
+                }
+            }
+        }
+    }
+    let out: Vec<iclean.duplicados.Grupo> = []
+    for g in grupos {
+        if g.rutas.len() > 1 { out.push(g.clone()) }
+    }
+    out.sort_by { a, b => b.recuperable().cmp(a.recuperable()) }
+    out
+}
+
+pub fn recuperable(grupos: [iclean.duplicados.Grupo]) -> u64 {
+    let t: u64 = 0
+    for g in grupos { t += g.recuperable() }
+    t
+}

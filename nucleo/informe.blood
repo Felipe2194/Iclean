@@ -1,0 +1,15 @@
+/// El resultado de una búsqueda, tal como pasa de la línea de órdenes a la ventana.
+namespace iclean.informe
+
+@derive(std.Json)
+pub struct Informe {
+    pub archivos: u64
+    pub bytes: u64
+    pub ilegibles: u64
+    pub recuperable: u64
+    pub ms: u64
+    pub grupos: Vec<iclean.informe.GrupoInforme>
+}
+
+@derive(std.Json)
+pub struct GrupoInforme { pub tamano: u64, pub rutas: Vec<str> }

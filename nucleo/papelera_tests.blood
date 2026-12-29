@@ -1,0 +1,65 @@
+/// La regla de oro, comprobada en todos los órdenes posibles y no en unos ejemplos: un archivo
+/// solo llega a la papelera de Drive si en ese momento hay una copia local que coincide.
+namespace iclean.papelera_tests
+
+/// `Correcta` es como funciona Iclean. `SinReleer` es el error que evita: fiarse del índice.
+@derive(Copy, Eq)
+priv enum Variante { Correcta, SinReleer }
+
+@derive(Copy)
+priv struct Modelo { variante: Variante }
+
+@derive(Copy, Eq, Hash, Show)
+priv struct Estado {
+    en_indice: bool
+    copia_sana: bool
+    releida: bool
+    en_drive: bool
+    perdida: bool
+}
+
+@derive(Copy, Eq, Hash, Show)
+priv enum Paso { Descargar, SeRompe, Releer, Papelera }
+
+impl verify.Model<Estado, Paso> for Modelo {
+    fn init(_m: Self, mut out: Vec<Estado>) {
+        out.push(Estado { en_indice: false, copia_sana: false, releida: false, en_drive: true, perdida: false })
+    }
+    fn actions(_m: Self, _s: Estado, mut out: Vec<Paso>) {
+        out.push(.Descargar)
+        out.push(.SeRompe)
+        out.push(.Releer)
+        out.push(.Papelera)
+    }
+    fn step(m: Self, s: Estado, p: Paso) -> Option<Estado> {
+        match p {
+            .Descargar => if s.en_drive && !s.copia_sana { .Some(Estado { en_indice: true, copia_sana: true, releida: false, ..s }) } else { .None }
+            // El disco falla o alguien edita la copia. Tras releerla ya no: releer y mandar a la papelera van seguidos.
+            .SeRompe => if s.copia_sana && !s.releida && s.en_drive { .Some(Estado { copia_sana: false, ..s }) } else { .None }
+            .Releer => if s.en_indice && s.copia_sana && s.en_drive && !s.releida { .Some(Estado { releida: true, ..s }) } else { .None }
+            .Papelera => {
+                let puede = if m.variante is .Correcta { s.releida } else { s.en_indice }
+                if s.en_drive && puede { .Some(Estado { en_drive: false, perdida: !s.copia_sana, ..s }) } else { .None }
+            }
+        }
+    }
+    fn check(_m: Self, s: Estado, mut broken: Vec<verify.FailureId>) {
+        if s.perdida { broken.push(verify.FailureId.invariant("papelera", verify.FailureKind.Custom("sin copia"))) }
+    }
+}
+
+impl verify.Named<Paso> for Modelo {
+    fn action_name(_m: Self, p: Paso) -> str {
+        match p { .Descargar => "descargar", .SeRompe => "se rompe", .Releer => "releer", .Papelera => "papelera" }
+    }
+}
+
+test "ningun orden de pasos manda a la papelera algo sin copia sana" {
+    let v = verify.spec<Modelo, Estado, Paso>(Modelo { variante: .Correcta }).try_explore(.{ name: "papelera" }).verdict
+    assert v is verify.Proof.Proved { .. }
+}
+
+test "si se fiara del indice sin releer la copia, el modelo encuentra la perdida" {
+    let v = verify.spec<Modelo, Estado, Paso>(Modelo { variante: .SinReleer }).try_explore(.{ name: "papelera" }).verdict
+    assert v is verify.Proof.Violated { .. }
+}

@@ -1,0 +1,53 @@
+/// La única puerta de Iclean a internet. Va detrás de un servicio para que las pruebas pongan un
+/// Drive de mentira. Por ahora el cifrado lo hace `curl.exe` de Windows (Schannel), porque el TLS
+/// de Blood todavía no está auditado; cambiarlo algún día es escribir otra capa aquí.
+namespace iclean.red
+
+pub struct Respuesta {
+    /// El código HTTP: 200, 401, 404...
+    pub codigo: u64
+    /// Vacío si el pedido guardó la respuesta en un archivo.
+    pub cuerpo: str
+}
+
+/// No hubo respuesta: sin conexión, tiempo agotado o un certificado que no vale.
+pub struct FalloRed { pub motivo: str }
+
+pub shareable service Red {
+    fn pedir(p: iclean.curl.Pedido) -> iclean.red.Respuesta fails { iclean.red.FalloRed };
+}
+
+priv const CURL: str = "C:\\Windows\\System32\\curl.exe"
+
+/// Habla con internet por medio de `curl.exe`. `-q` ignora el `.curlrc` de la persona.
+pub layer ConCurl: iclean.red.Red needs { std.sys.Process } {
+    fn pedir(p: iclean.curl.Pedido) -> iclean.red.Respuesta fails { iclean.red.FalloRed } {
+        let config = iclean.curl.configurar(p) catch {
+            iclean.curl.PedidoInvalido {} => fail iclean.red.FalloRed { motivo: "el pedido no es válido" }
+        }
+        let cmd = std.sys.command(CURL)
+        cmd.args = ["-q", "-K", "-"]
+        if !p.carpeta.is_empty() { cmd.cwd = p.carpeta.clone() }
+        try {
+            let hijo = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+            // Si curl murió antes de leer, su error lo cuenta `close`.
+            let _ = try hijo.write_all(config)
+            let s = (move hijo).close()?
+            interpretar(s)?
+        } catch {
+            std.sys.IoError { .. } => fail iclean.red.FalloRed { motivo: "no se pudo ejecutar curl.exe" }
+            iclean.red.FalloRed { motivo } => fail iclean.red.FalloRed { motivo }
+        }
+    }
+}
+
+/// curl escribe el código HTTP al final de su salida de errores.
+priv fn interpretar(s: std.sys.Output) -> iclean.red.Respuesta fails { iclean.red.FalloRed } {
+    if s.status != (std.sys.Exit.Code { code: 0 }) {
+        fail iclean.red.FalloRed { motivo: s.stderr.trim() }
+    }
+    let n = s.stderr.len()
+    let codigo = if n < 3 { 0 } else { std.num.parse_u64(s.stderr[n - 3..n]) ?? 0 }
+    if codigo == 0 { fail iclean.red.FalloRed { motivo: "curl no informó el código de respuesta" } }
+    iclean.red.Respuesta { codigo, cuerpo: s.stdout.clone() }
+}

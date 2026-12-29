@@ -1,0 +1,27 @@
+namespace iclean.curl_tests
+
+priv fn rechaza(p: iclean.curl.Pedido) -> bool {
+    try { let _ = iclean.curl.configurar(p)?; false } catch { iclean.curl.PedidoInvalido {} => true }
+}
+
+test "arma un pedido con token y destino" {
+    let c = iclean.curl.configurar(iclean.curl.Pedido { url: "https://x.test/a", token: "T0K", destino: "D:\\B\\foto \"1\".jpg" })?
+    assert c.contains("header = \"Authorization: Bearer T0K\"\n")
+    assert c.contains("output = \"D:\\\\B\\\\foto \\\"1\\\".jpg\"\n")
+    assert c.contains("proto-redir = \"=https\"\n")
+}
+
+test "un salto de linea no puede colar otra opcion" {
+    assert rechaza(iclean.curl.Pedido { url: "https://x.test/a\noutput = \"C:/x\"" })
+    assert rechaza(iclean.curl.Pedido { url: "https://x.test", token: "a\r\nX: y" })
+}
+
+test "sin https no hay pedido" {
+    assert rechaza(iclean.curl.Pedido { url: "http://x.test" })
+    assert rechaza(iclean.curl.Pedido { url: "file:///c:/x" })
+}
+
+test "los formularios van escapados" {
+    let c = iclean.curl.configurar(iclean.curl.Pedido { metodo: "POST", url: "https://x.test", cuerpo: .Formulario { campos: [("code", "4/0 a&b")] } })?
+    assert c.contains("data = \"code=4%2F0%20a%26b\"\n")
+}

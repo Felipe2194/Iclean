@@ -1,0 +1,105 @@
+/// Qué copiar, desde dónde y con qué nombre. No sabe de servicios ni de discos: recibe listas de
+/// piezas, vengan de donde vengan, y devuelve un plan. Tampoco hace nada: no lee, no copia.
+namespace iclean.plan
+
+/// Un archivo en algún lugar.
+@derive(Eq, Show)
+pub struct Pieza {
+    /// Cuál de los orígenes elegidos la tiene.
+    pub lugar: u64
+    /// Cómo la conoce ese lugar: una ruta, o el identificador de Drive.
+    pub clave: str
+    /// Ruta relativa que tendría en el destino.
+    pub nombre: str
+    pub tamano: u64
+    pub mtime: u64
+    /// La huella, si el lugar la da o ya se calculó.
+    pub md5: Option<str>
+    /// Si está en un disco de este PC y no hay que descargarla.
+    pub cerca: bool
+}
+
+pub struct Copia {
+    pub desde: iclean.plan.Pieza
+    pub nombre: str
+}
+
+pub struct Plan {
+    pub copiar: Vec<iclean.plan.Copia>
+    /// Las que el destino ya tiene.
+    pub ya_estan: u64
+    /// Las que sobran porque otra pieza del plan lleva el mismo contenido.
+    pub repetidas: u64
+    pub bytes: u64
+}
+
+priv fn contenido(p: iclean.plan.Pieza) -> Option<str> {
+    if p.md5 is .Some(h) { .Some("${p.tamano}:${h.lower()}") } else { .None }
+}
+
+/// Las piezas cuya huella hace falta para decidir: comparten tamaño con otra y no la traen. A las
+/// de tamaño único no hay con qué confundirlas, así que no se leen dos veces.
+pub fn averiguar(origen: [iclean.plan.Pieza], destino: [iclean.plan.Pieza]) -> Vec<iclean.plan.Pieza> {
+    let cuantas: Map<u64, u64> = Map.new()
+    for p in origen { cuantas.insert(p.tamano, (cuantas.lookup(p.tamano) ?? 0) + 1) }
+    let del_origen = cuantas.clone()
+    for p in destino { cuantas.insert(p.tamano, (cuantas.lookup(p.tamano) ?? 0) + 1) }
+    let out: Vec<iclean.plan.Pieza> = []
+    for p in origen { if p.md5 is .None && (cuantas.lookup(p.tamano) ?? 0) > 1 { out.push(p.clone()) } }
+    for p in destino { if p.md5 is .None && (del_origen.lookup(p.tamano) ?? 0) > 0 { out.push(p.clone()) } }
+    out
+}
+
+/// `foto.jpg` pasa a `foto (2).jpg`.
+priv fn numerado(nombre: str, n: u64) -> str {
+    let ext = iclean.categoria.extension(nombre)
+    if ext.len() == 0 { return "${nombre} (${n})" }
+    let base = nombre[0..nombre.len() - ext.len() - 1].clone()
+    let final_ = nombre[nombre.len() - ext.len()..nombre.len()].clone()
+    "${base} (${n}).${final_}"
+}
+
+/// Un nombre que nadie usa. Windows no distingue mayúsculas, así que acá tampoco.
+priv fn libre(nombre: str, mut usados: Map<str, bool>) -> str {
+    let r = nombre.clone()
+    let n: u64 = 2
+    while usados.contains(r.lower()) {
+        r = numerado(nombre, n)
+        n += 1
+    }
+    usados.insert(r.lower(), true)
+    r
+}
+
+/// Arma el plan. Ante la duda copia: una pieza sin huella nunca se da por repetida.
+pub fn planear(origen: [iclean.plan.Pieza], destino: [iclean.plan.Pieza]) -> iclean.plan.Plan {
+    let plan = iclean.plan.Plan { copiar: [], ya_estan: 0, repetidas: 0, bytes: 0 }
+    let hay: Map<str, bool> = Map.new()
+    let usados: Map<str, bool> = Map.new()
+    for p in destino {
+        usados.insert(p.nombre.lower(), true)
+        if contenido(p) is .Some(k) { hay.insert(k, true) }
+    }
+    // Primero las que están en un disco: si la misma foto está también en la nube, no se descarga.
+    let puestas: Map<str, bool> = Map.new()
+    for vuelta in [true, false] {
+        for p in origen {
+            if p.cerca == vuelta {
+                let sobra = match contenido(p) {
+                    .Some(k) => {
+                        if hay.contains(k) { plan.ya_estan += 1; true }
+                        else if puestas.contains(k) { plan.repetidas += 1; true }
+                        else { puestas.insert(k, true); false }
+                    }
+                    .None => false
+                }
+                if !sobra {
+                    plan.bytes += p.tamano
+                    let nombre = libre(p.nombre, mut usados)
+                    plan.copiar.push(iclean.plan.Copia { desde: p.clone(), nombre })
+                }
+            }
+        }
+    }
+    plan
+}

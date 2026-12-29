@@ -1,0 +1,105 @@
+/// El índice de contenido de la biblioteca: qué hay guardado, reconocido por MD5 y tamaño, para
+/// que un mismo archivo se guarde una sola vez venga de donde venga. Aquí no se toca el disco.
+/// El JSON es el mismo que escribía la versión anterior, así que un `index.json` viejo sirve.
+namespace iclean.indice
+
+/// La huella de un archivo y los datos que dicen si cambió desde entonces.
+@derive(std.Json, Eq)
+pub struct Ficha {
+    pub md5: str
+    pub size: u64
+    pub mtime: u64
+}
+
+@derive(std.Json)
+priv struct Guardado { files: Map<str, iclean.indice.Ficha> }
+
+pub struct Indice {
+    priv fichas: Map<str, iclean.indice.Ficha>
+    priv por_huella: Map<str, Vec<str>>
+}
+
+/// Lo repetido dentro del índice.
+@derive(Eq, Show, Copy)
+pub struct Repetidos {
+    pub archivos: u64
+    pub bytes: u64
+}
+
+pub fn vacio() -> iclean.indice.Indice {
+    iclean.indice.Indice { fichas: Map.new(), por_huella: Map.new() }
+}
+
+priv fn clave(md5: str, tamano: u64) -> str {
+    let h = std.text.ascii_lower_str(md5)
+    "${h}:${tamano}"
+}
+
+/// Lee un `index.json`. Un texto roto falla: quien llama decide, y nunca se confunde con vacío.
+pub fn leer(texto: str) -> iclean.indice.Indice fails { std.json.Bad } {
+    let g = std.json.decode<Guardado>(texto)?
+    let ix = vacio()
+    g.files.for_each { ruta, f => ix.poner(ruta, f.md5, f.size, f.mtime) }
+    ix
+}
+
+/// El JSON que se guarda en `_Registro/index.json`.
+pub fn Indice.escribir(ix: iclean.indice.Indice) -> str {
+    std.json.encode(Guardado { files: ix.fichas.clone() })
+}
+
+pub fn Indice.len(ix: iclean.indice.Indice) -> u64 { ix.fichas.len() }
+
+/// Anota `ruta`. Si ya estaba con otra huella, la anterior deja de apuntar a ella.
+pub fn Indice.poner(mut ix: iclean.indice.Indice, ruta: str, md5: str, tamano: u64, mtime: u64) {
+    ix.quitar(ruta)
+    let k = clave(md5, tamano)
+    let rutas: Vec<str> = ix.por_huella.lookup(k) ?? []
+    rutas.push(ruta.clone())
+    ix.por_huella.insert(k, rutas)
+    ix.fichas.insert(ruta.clone(), iclean.indice.Ficha { md5: std.text.ascii_lower_str(md5), size: tamano, mtime })
+}
+
+/// Olvida `ruta`, por ejemplo porque el archivo ya no está.
+pub fn Indice.quitar(mut ix: iclean.indice.Indice, ruta: str) {
+    let vieja = ix.fichas.remove(ruta)
+    if vieja is .Some(f) {
+        let k = clave(f.md5, f.size)
+        let quedan: Vec<str> = []
+        for r in ix.por_huella.lookup(k) ?? [] {
+            if r != ruta { quedan.push(r.clone()) }
+        }
+        if quedan.is_empty() {
+            let _ = ix.por_huella.remove(k)
+        } else {
+            ix.por_huella.insert(k, quedan)
+        }
+    }
+}
+
+/// Las rutas que tienen ese contenido según el índice. Son candidatas: quien llama comprueba en
+/// el disco que sigan ahí antes de fiarse.
+pub fn Indice.candidatas(ix: iclean.indice.Indice, md5: str, tamano: u64) -> Vec<str> {
+    ix.por_huella.lookup(clave(md5, tamano)) ?? []
+}
+
+/// Si hay que volver a leer `ruta`: es nueva, o cambió de tamaño o de fecha.
+pub fn Indice.hay_que_leer(ix: iclean.indice.Indice, ruta: str, tamano: u64, mtime: u64) -> bool {
+    match ix.fichas.lookup(ruta) {
+        .Some(f) => f.size != tamano || f.mtime != mtime
+        .None => true
+    }
+}
+
+pub fn Indice.repetidos(ix: iclean.indice.Indice) -> iclean.indice.Repetidos {
+    let archivos: u64 = 0
+    let bytes: u64 = 0
+    ix.por_huella.for_each { _k, rutas =>
+        if rutas.len() > 1 {
+            let sobran = rutas.len() - 1
+            archivos += sobran
+            if ix.fichas.lookup(rutas[0]) is .Some(f) { bytes += f.size * sobran }
+        }
+    }
+    iclean.indice.Repetidos { archivos, bytes }
+}

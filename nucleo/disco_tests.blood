@@ -1,0 +1,94 @@
+namespace iclean.disco_tests
+
+test "encuentra duplicados y no toca nada" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        std.sys.Fs.make_dir_all("/f/sub")?
+        std.sys.write_text("/f/a.txt", "hola mundo")?
+        std.sys.write_text("/f/sub/b.txt", "hola mundo")?
+        std.sys.write_text("/f/c.txt", "hola mundo!")?
+        std.sys.write_text("/f/d.txt", "hola mundX")?
+        let d = iclean.disco.buscar_duplicados("/f")
+        assert d.archivos == 4 && d.ilegibles == 0
+        assert d.grupos.len() == 1 && d.grupos[0].rutas.len() == 2
+        assert iclean.duplicados.recuperable(d.grupos) == 10
+        assert std.sys.Fs.read_text("/f/a.txt")? == "hola mundo"
+    }
+}
+
+test "el indice se guarda, se reabre y solo relee lo que cambio" {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
+        iclean.disco.preparar("/b")?
+        std.sys.write_text("/b/iCloud/Fotos/a.jpg", "misma foto")?
+        let ix = iclean.disco.abrir_indice("/b")?
+        assert iclean.disco.indexar(mut ix, ["/b/iCloud"]).leidos == 1
+        iclean.disco.guardar_indice("/b", ix)?
+        let otra = iclean.disco.abrir_indice("/b")?
+        assert iclean.disco.indexar(mut otra, ["/b/iCloud"]).leidos == 0
+        let md5 = std.enc.hex_str(std.crypto.md5("misma foto"))
+        assert iclean.disco.copia_presente(otra, md5, 10) is .Some(_)
+        std.sys.Fs.remove("/b/iCloud/Fotos/a.jpg")?
+        assert iclean.disco.copia_presente(otra, md5, 10) is .None
+    }
+}
+
+test "una copia alterada con el mismo tamano no pasa la revision" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", "misma foto")?
+        let md5 = std.enc.hex_str(std.crypto.md5("misma foto"))
+        assert iclean.disco.copia_coincide("/a", md5)
+        std.sys.write_text("/a", "misma fotX")?
+        assert !iclean.disco.copia_coincide("/a", md5)
+        assert !iclean.disco.copia_coincide("/no-existe", md5)
+    }
+}
+
+test "colocar nunca pisa un archivo" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/d")?
+        std.sys.write_text("/d/foto.jpg", "original")?
+        std.sys.write_text("/d/p1", "uno")?
+        std.sys.write_text("/d/p2", "dos")?
+        let _ = iclean.disco.colocar("/d/p1", "/d", "1234567890", "foto.jpg")?
+        let choco = try { let _ = iclean.disco.colocar("/d/p2", "/d", "1234567890", "foto.jpg")?; false } catch { iclean.disco.YaExiste { .. } => true, _ => false }
+        assert choco
+        assert std.sys.Fs.read_text("/d/foto.jpg")? == "original"
+        assert std.sys.Fs.read_text("/d/p2")? == "dos"
+    }
+}
+
+test "dos archivos con el mismo comienzo y distinto final no son duplicados" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        let a: Vec<u8> = Vec.filled(40_000, 7)
+        let b: Vec<u8> = Vec.filled(40_000, 7)
+        b[39_999] = 8
+        std.sys.Fs.make_dir_all("/f")?
+        std.sys.Fs.write("/f/a", a.clone())?
+        std.sys.Fs.write("/f/b", b)?
+        assert iclean.disco.buscar_duplicados("/f").grupos.is_empty()
+        std.sys.Fs.write("/f/c", a)?
+        assert iclean.disco.buscar_duplicados("/f").grupos[0].rutas.len() == 2
+    }
+}
+
+test "leer en fila encuentra lo mismo que leer en paralelo" {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic } {
+        std.sys.Fs.make_dir_all("/f")?
+        let c: Vec<iclean.duplicados.Archivo> = []
+        // Chicos y uno por encima del límite de los grandes, cada uno con copia y con un impostor.
+        for tam in [40_000u64, 90_000] {
+            let bueno: Vec<u8> = Vec.filled(tam, 7)
+            let otro: Vec<u8> = Vec.filled(tam, 7)
+            otro[tam - 1] = 8
+            std.sys.Fs.write("/f/a${tam}", bueno.clone())?
+            std.sys.Fs.write("/f/b${tam}", bueno)?
+            std.sys.Fs.write("/f/x${tam}", otro)?
+            for n in ["a", "b", "x"] { c.push(iclean.duplicados.Archivo { ruta: "/f/${n}${tam}", tamano: tam }) }
+        }
+        let mal: u64 = 0
+        let fila = iclean.disco.en_fila(c, 80_000, mut mal)
+        let par = iclean.disco.en_paralelo(c, mut mal)
+        assert mal == 0
+        assert fila.len() == 2 && par.len() == 2
+        for i in 0..2 { assert fila[i].rutas == par[i].rutas && fila[i].rutas.len() == 2 }
+    }
+}

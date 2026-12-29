@@ -1,0 +1,347 @@
+/// Todo lo que Iclean le hace al disco: recorrer, leer huellas, guardar el índice y colocar
+/// descargas. Nada de aquí borra ni sobrescribe un archivo de la persona.
+namespace iclean.disco
+
+@derive(Eq, Show)
+pub struct Entrada {
+    pub ruta: str
+    pub tamano: u64
+    /// Segundos desde 1970, igual que en `index.json`.
+    pub mtime: u64
+}
+
+/// Lo que se encontró, y cuántas carpetas o archivos no se dejaron leer.
+pub struct Recorrido {
+    pub archivos: Vec<iclean.disco.Entrada>
+    pub ilegibles: u64
+}
+
+pub fn unir(base: str, hijo: str) -> str {
+    let sep = if std.path.host_flavor() is .Windows { "\\" } else { "/" }
+    if base.ends_with("/") || base.ends_with("\\") { "${base}${hijo}" } else { "${base}${sep}${hijo}" }
+}
+
+/// Todos los archivos bajo `raiz`, sin seguir enlaces. Una carpeta que no se deja leer se cuenta
+/// y el recorrido sigue.
+pub fn recorrer(raiz: str) -> iclean.disco.Recorrido needs { std.sys.Fs } {
+    let r = iclean.disco.Recorrido { archivos: [], ilegibles: 0 }
+    let pendientes: Vec<str> = [raiz.clone()]
+    while !pendientes.is_empty() {
+        let dir = pendientes.pop() ?? ""
+        match try std.sys.Fs.list(dir) {
+            .Err(_) => { r.ilegibles += 1 }
+            .Ok(entradas) => {
+                for e in entradas {
+                    let ruta = unir(dir, e.name)
+                    match e.kind {
+                        .Dir => pendientes.push(ruta)
+                        .File => {
+                            if !iclean.categoria.se_ignora(e.name) {
+                                match try std.sys.Fs.stat(ruta) {
+                                    .Ok(st) => r.archivos.push(iclean.disco.Entrada { ruta, tamano: st.len, mtime: segundos(st.modified) })
+                                    .Err(_) => { r.ilegibles += 1 }
+                                }
+                            }
+                        }
+                        _ => ()
+                    }
+                }
+            }
+        }
+    }
+    r
+}
+
+priv fn segundos(t: std.time.Timestamp) -> u64 {
+    if t.ns <= 0 { 0 } else { (t.ns / 1_000_000_000).to_u64() }
+}
+
+/// Qué huella calcular: BLAKE3 para comparar dentro del PC, MD5 para comparar con Drive.
+@derive(Copy, Eq)
+pub enum Huella { Blake3, Md5 }
+
+/// La huella del contenido de `ruta`, leído por partes.
+pub fn huella(ruta: str, cual: iclean.disco.Huella) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(ruta, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let trozo = std.bytes.Bytes.with_capacity(TROZO)
+    let b3 = std.hash.Blake3.new()
+    let m5 = iclean.md5.nueva()
+    loop {
+        trozo.clear()
+        if std.sys.Fs.read_some(fd, mut trozo)? == 0 { break }
+        match cual {
+            .Blake3 => b3.update(trozo.view_of())
+            .Md5 => m5.agregar(trozo.view_of())
+        }
+    }
+    match cual {
+        .Blake3 => std.enc.hex_32(b3.finish())
+        .Md5 => (move m5).terminar()
+    }
+}
+
+/// Las huellas de `rutas`, repartidas entre los núcleos. `.None` donde no se pudo leer.
+pub fn huellas(rutas: [str], cual: iclean.disco.Huella) -> Vec<Option<str>> needs { std.sys.Fs, std.tasks.Tasks } {
+    std.tasks.par_map_dynamic(rutas, 1, { ruta: str => (try huella(ruta, cual)).ok() })
+}
+
+/// Cuánto se lee del comienzo para descartar sin leer el archivo entero.
+priv const COMIENZO: u64 = 16_384
+
+/// Desde qué tamaño vale la pena mirar también el final.
+priv const CON_FINAL: u64 = 8_388_608
+
+/// Cuánto se lee de una vez. Entra en la caché del procesador, que es lo que lo hace rápido.
+priv const TROZO: u64 = 262_144
+
+/// La huella de una muestra de `ruta`: su comienzo y, si es largo, también su final. Dos videos de
+/// la misma cámara suelen empezar igual. Que empate no prueba nada; que difiera sí descarta.
+priv fn huella_muestra(ruta: str, tamano: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(ruta, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let trozo = std.bytes.Bytes.with_capacity(COMIENZO)
+    let b3 = std.hash.Blake3.new()
+    let _ = std.sys.Fs.read_at(fd, 0, COMIENZO, mut trozo)?
+    b3.update(trozo.view_of())
+    if tamano >= CON_FINAL {
+        trozo.clear()
+        let _ = std.sys.Fs.read_at(fd, tamano - COMIENZO, COMIENZO, mut trozo)?
+        b3.update(trozo.view_of())
+    }
+    std.enc.hex_32(b3.finish())
+}
+
+/// Si `a` y `b` tienen exactamente los mismos bytes. Para en la primera diferencia.
+priv fn iguales(a: str, b: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fa = std.sys.Fs.open(a, .Read)?
+    defer std.sys.Fs.close_quiet(move fa)
+    let fb = std.sys.Fs.open(b, .Read)?
+    defer std.sys.Fs.close_quiet(move fb)
+    let ta = std.bytes.Bytes.with_capacity(TROZO)
+    let tb = std.bytes.Bytes.with_capacity(TROZO)
+    let en: u64 = 0
+    loop {
+        ta.clear()
+        tb.clear()
+        let n = std.sys.Fs.read_at(fa, en, TROZO, mut ta)?
+        let m = std.sys.Fs.read_at(fb, en, TROZO, mut tb)?
+        if n != m || !std.bytes.eq(ta.view_of(), tb.view_of()) { return false }
+        if n == 0 { return true }
+        en += n
+    }
+    false
+}
+
+/// Archivos que comparten tamaño y comienzo.
+priv struct Empate { clave: str, tamano: u64, rutas: Vec<str> }
+
+/// Lo que se supo de un empate: sus copias exactas y cuántos no se dejaron leer.
+priv struct Resuelto { grupos: Vec<iclean.duplicados.Grupo>, ilegibles: u64 }
+
+/// Decide un empate. Con dos archivos los compara byte a byte; con más, compara huellas BLAKE3.
+priv fn resolver(e: Empate) -> Resuelto needs { std.sys.Fs } {
+    if e.rutas.len() == 2 {
+        return match try iguales(e.rutas[0], e.rutas[1]) {
+            .Ok(si) => {
+                let grupos: Vec<iclean.duplicados.Grupo> = []
+                if si { grupos.push(iclean.duplicados.Grupo { huella: e.clave.clone(), tamano: e.tamano, rutas: e.rutas.clone() }) }
+                Resuelto { grupos, ilegibles: 0 }
+            }
+            .Err(_) => Resuelto { grupos: [], ilegibles: 1 }
+        }
+    }
+    let archivos: Vec<iclean.duplicados.Archivo> = []
+    let hs: Vec<Option<str>> = []
+    let ilegibles: u64 = 0
+    for r in e.rutas {
+        let h = (try huella(r, .Blake3)).ok()
+        if h is .None { ilegibles += 1 }
+        hs.push(h)
+        archivos.push(iclean.duplicados.Archivo { ruta: r.clone(), tamano: e.tamano })
+    }
+    Resuelto { grupos: iclean.duplicados.agrupar(archivos, hs), ilegibles }
+}
+
+/// Los que además de tamaño comparten comienzo. Los solitarios quedan fuera.
+priv fn empatar(c: [iclean.duplicados.Archivo], hs: [Option<str>]) -> Vec<Empate> requires c.len == hs.len {
+    let out: Vec<Empate> = []
+    for g in iclean.duplicados.agrupar(c, hs) { out.push(Empate { clave: g.huella.clone(), tamano: g.tamano, rutas: g.rutas.clone() }) }
+    out
+}
+
+priv fn sin_leer(hs: [Option<str>]) -> u64 {
+    let n: u64 = 0
+    for h in hs { if h is .None { n += 1 } }
+    n
+}
+
+/// Archivos de muestra y demora media que delata un disco lento, en microsegundos. Un disco con
+/// brazo tarda cerca de 10 ms por salto; un SSD o la memoria, menos de 1.
+priv const MUESTRAS: u64 = 12
+priv const SALTO_LENTO_US: u64 = 3_000
+
+/// Si saltar de un archivo a otro sale caro. Lo mide con unos pocos repartidos por toda la lista,
+/// en lugar de preguntarle a Windows qué disco es: un USB no siempre lo dice.
+priv fn saltos_caros(c: [iclean.duplicados.Archivo]) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let n = std.num.min(c.len(), MUESTRAS)
+    if n == 0 { return false }
+    let reloj = std.time.Timer.start()
+    for i in 0..n { let _ = (try huella_muestra(c[i * c.len() / n].ruta, 0)).ok() }
+    reloj.elapsed_ms() * 1_000 / n > SALTO_LENTO_US
+}
+
+/// Desde qué tamaño conviene, en un disco lento, mirar primero el comienzo. Por debajo, el salto
+/// cuesta más que leer el archivo entero.
+priv const GRANDE: u64 = 8_388_608
+
+priv const MENUDO: u64 = 65_536
+
+/// Para discos lentos: un archivo por vez, entero y en el orden de las carpetas.
+/// De los que llegan a `grande` mira antes el comienzo.
+pub fn en_fila(c: [iclean.duplicados.Archivo], grande: u64, mut ilegibles: u64) -> Vec<iclean.duplicados.Grupo> needs { std.sys.Fs, std.tasks.Tasks } {
+    let grandes: Vec<iclean.duplicados.Archivo> = []
+    let leer: Vec<iclean.duplicados.Archivo> = []
+    for a in c { if a.tamano >= grande { grandes.push(a.clone()) } else { leer.push(a.clone()) } }
+    let comienzos: Vec<Option<str>> = []
+    for a in grandes { comienzos.push((try huella_muestra(a.ruta, a.tamano)).ok()) }
+    ilegibles += sin_leer(comienzos)
+    for e in empatar(grandes, comienzos) {
+        for r in e.rutas { leer.push(iclean.duplicados.Archivo { ruta: r.clone(), tamano: e.tamano }) }
+    }
+    // Los muy chicos van varios a la vez: así el disco elige el orden que le conviene.
+    let en_orden: Vec<iclean.duplicados.Archivo> = []
+    let menudos: Vec<str> = []
+    for a in leer { if a.tamano < MENUDO { menudos.push(a.ruta.clone()); en_orden.push(a.clone()) } }
+    let hs = huellas(menudos, .Blake3)
+    for a in leer { if a.tamano >= MENUDO { hs.push((try huella(a.ruta, .Blake3)).ok()); en_orden.push(a.clone()) } }
+    ilegibles += sin_leer(hs)
+    iclean.duplicados.agrupar(en_orden, hs)
+}
+
+/// Para SSD o archivos ya en memoria: todos los núcleos a la vez.
+pub fn en_paralelo(c: [iclean.duplicados.Archivo], mut ilegibles: u64) -> Vec<iclean.duplicados.Grupo> needs { std.sys.Fs, std.tasks.Tasks } {
+    let hs = std.tasks.par_map_dynamic(c, 1, { a: iclean.duplicados.Archivo => (try huella_muestra(a.ruta, a.tamano)).ok() })
+    ilegibles += sin_leer(hs)
+    let grupos: Vec<iclean.duplicados.Grupo> = []
+    for x in std.tasks.par_map_dynamic(empatar(c, hs), 1, resolver) {
+        ilegibles += x.ilegibles
+        for g in x.grupos { grupos.push(g.clone()) }
+    }
+    grupos.sort_by { a, b => b.recuperable().cmp(a.recuperable()) }
+    grupos
+}
+
+pub struct Duplicados {
+    pub archivos: u64
+    pub bytes: u64
+    pub ilegibles: u64
+    pub grupos: Vec<iclean.duplicados.Grupo>
+}
+
+/// Busca duplicados exactos bajo `raiz`. Solo lee.
+pub fn buscar_duplicados(raiz: str) -> iclean.disco.Duplicados needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let r = recorrer(raiz)
+    let todos: Vec<iclean.duplicados.Archivo> = []
+    let bytes: u64 = 0
+    for a in r.archivos {
+        bytes += a.tamano
+        todos.push(iclean.duplicados.Archivo { ruta: a.ruta.clone(), tamano: a.tamano })
+    }
+    let ilegibles = r.ilegibles
+    let c = iclean.duplicados.candidatos(todos)
+    let grupos = if saltos_caros(c) { en_fila(c, GRANDE, mut ilegibles) } else { en_paralelo(c, mut ilegibles) }
+    iclean.disco.Duplicados { archivos: todos.len(), bytes, ilegibles, grupos }
+}
+
+// ---------- biblioteca ----------
+
+pub fn registro(raiz: str) -> str { unir(raiz, "_Registro") }
+
+priv fn ruta_indice(raiz: str) -> str { unir(registro(raiz), "index.json") }
+
+/// Crea las carpetas de la biblioteca que falten.
+pub fn preparar(raiz: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for o in iclean.categoria.ORIGENES {
+        for c in iclean.categoria.CARPETAS { std.sys.Fs.make_dir_all(unir(unir(raiz, o), c))? }
+    }
+    std.sys.Fs.make_dir_all(unir(raiz, "_Duplicados"))?
+    std.sys.Fs.make_dir_all(registro(raiz))?
+}
+
+/// El índice guardado, o uno vacío si todavía no hay. Si está roto falla, y no se pisa.
+pub fn abrir_indice(raiz: str) -> iclean.indice.Indice needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let ruta = ruta_indice(raiz)
+    if !std.sys.Fs.exists(ruta)? { return iclean.indice.vacio() }
+    iclean.indice.leer(std.sys.Fs.read_text(ruta)?)?
+}
+
+/// Guarda el índice de una vez: o queda el nuevo entero, o sigue el anterior.
+pub fn guardar_indice(raiz: str, ix: iclean.indice.Indice) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(registro(raiz))?
+    std.sys.Fs.write_atomic(ruta_indice(raiz), ix.escribir())?
+}
+
+@derive(Copy, Eq, Show)
+pub struct Indexado { pub archivos: u64, pub leidos: u64, pub ilegibles: u64 }
+
+/// Pone al día el índice con lo que hay en `raices`, releyendo solo lo nuevo o cambiado.
+pub fn indexar(mut ix: iclean.indice.Indice, raices: [str]) -> iclean.disco.Indexado needs { std.sys.Fs, std.tasks.Tasks } {
+    let vistos: u64 = 0
+    let ilegibles: u64 = 0
+    let faltan: Vec<iclean.disco.Entrada> = []
+    for raiz in raices {
+        let r = recorrer(raiz)
+        vistos += r.archivos.len()
+        ilegibles += r.ilegibles
+        for a in r.archivos {
+            if ix.hay_que_leer(a.ruta, a.tamano, a.mtime) { faltan.push(a.clone()) }
+        }
+    }
+    let rutas: Vec<str> = []
+    for a in faltan { rutas.push(a.ruta.clone()) }
+    let hs = huellas(rutas, .Md5)
+    let leidos: u64 = 0
+    for i in 0..faltan.len() {
+        match hs[i] {
+            .Some(h) => {
+                ix.poner(faltan[i].ruta, h, faltan[i].tamano, faltan[i].mtime)
+                leidos += 1
+            }
+            .None => { ilegibles += 1 }
+        }
+    }
+    iclean.disco.Indexado { archivos: vistos, leidos, ilegibles }
+}
+
+/// Una copia con ese contenido que sigue en el disco con el mismo tamaño.
+pub fn copia_presente(ix: iclean.indice.Indice, md5: str, tamano: u64) -> Option<str> needs { std.sys.Fs } {
+    for ruta in ix.candidatas(md5, tamano) {
+        if (try std.sys.Fs.stat(ruta)) is .Ok(st) {
+            if st.len == tamano { return .Some(ruta.clone()) }
+        }
+    }
+    .None
+}
+
+/// Relee la copia entera y dice si coincide ahora mismo. Es lo que se exige antes de la papelera.
+pub fn copia_coincide(ruta: str, md5: str) -> bool needs { std.sys.Fs } {
+    let actual = huella(ruta, .Md5) ?? ""
+    !actual.is_empty() && actual == std.text.ascii_lower_str(md5)
+}
+
+pub struct YaExiste { pub ruta: str }
+
+/// Pasa una descarga verificada a su lugar. Si el nombre está ocupado usa `{id}__nombre`, y si
+/// también lo está falla: nunca reemplaza un archivo.
+pub fn colocar(parte: str, carpeta: str, id: str, nombre: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, iclean.disco.YaExiste } {
+    let limpio = iclean.categoria.nombre_seguro(nombre)
+    let ruta = unir(carpeta, limpio)
+    if std.sys.Fs.exists(ruta)? {
+        let corto = iclean.categoria.nombre_seguro(id)[0..std.num.min(id.len(), 8)].clone()
+        ruta = unir(carpeta, "${corto}__${limpio}")
+    }
+    if std.sys.Fs.exists(ruta)? { fail iclean.disco.YaExiste { ruta } }
+    std.sys.Fs.rename(parte, ruta)?
+    ruta
+}

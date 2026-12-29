@@ -1,0 +1,61 @@
+namespace iclean.nube_tests
+
+/// Un Drive de mentira: lista dos páginas, baja "misma foto" y acepta la papelera.
+priv layer DriveFalso: iclean.red.Red needs { std.sys.Fs } {
+    fn pedir(p: iclean.curl.Pedido) -> iclean.red.Respuesta fails { iclean.red.FalloRed } {
+        if p.token != "T" { return iclean.red.Respuesta { codigo: 401, cuerpo: "" } }
+        if p.metodo == "PATCH" {
+            let _ = try std.sys.write_text("/papelera", p.url)
+            return iclean.red.Respuesta { codigo: 200, cuerpo: "{}" }
+        }
+        if !p.destino.is_empty() {
+            let _ = try std.sys.write_text(iclean.disco.unir(p.carpeta, p.destino), "misma foto")
+            return iclean.red.Respuesta { codigo: 200, cuerpo: "" }
+        }
+        if p.url.contains("pageToken=2") {
+            return iclean.red.Respuesta { codigo: 200, cuerpo: "{\"files\":[{\"id\":\"b\",\"name\":\"b\",\"mimeType\":\"x\"}]}" }
+        }
+        iclean.red.Respuesta { codigo: 200, cuerpo: "{\"nextPageToken\":\"2\",\"files\":[{\"id\":\"a\",\"name\":\"a\",\"mimeType\":\"x\"}]}" }
+    }
+}
+
+priv fn foto(contenido: str, mio: bool) -> iclean.drive.Archivo {
+    iclean.drive.Archivo {
+        id: "abc", name: "foto.jpg", mime_type: "image/jpeg", size: .Some("10"),
+        md5_checksum: .Some(std.enc.hex_str(std.crypto.md5(contenido))), modified_time: .None, thumbnail_link: .None, owned_by_me: .Some(mio),
+    }
+}
+
+priv fn motivo_papelera(a: iclean.drive.Archivo, copia: str) -> str needs { iclean.red.Red, std.sys.Fs } {
+    try { iclean.nube.a_la_papelera("T", a, copia)?; "enviado" } catch { iclean.nube.FalloDrive { motivo } => motivo }
+}
+
+test "junta todas las paginas y un permiso vencido falla en vez de dar una lista vacia" {
+    provide { std.sys.MemFs, DriveFalso } {
+        assert iclean.nube.listar("T")?.len() == 2
+        let m = try { let _ = iclean.nube.listar("vencido")?; "" } catch { iclean.nube.FalloDrive { motivo } => motivo }
+        assert m.contains("401")
+    }
+}
+
+test "guarda una descarga buena y tira una que no coincide" {
+    provide { std.sys.MemFs, DriveFalso } {
+        assert std.sys.Fs.read_text(iclean.nube.bajar("T", foto("misma foto", true), "/d")?)? == "misma foto"
+        let m = try { iclean.nube.bajar("T", foto("otra cosa", true), "/e")? } catch { iclean.nube.FalloDrive { motivo } => motivo }
+        assert m.contains("no coincide")
+        assert std.sys.Fs.list("/e")?.is_empty()
+    }
+}
+
+test "sin copia sana, o si es de otra persona, no se toca Drive" {
+    provide { std.sys.MemFs, DriveFalso } {
+        std.sys.write_text("/mala", "misma fotX")?
+        std.sys.write_text("/buena", "misma foto")?
+        assert motivo_papelera(foto("misma foto", true), "/mala").contains("no se tocó")
+        assert motivo_papelera(foto("misma foto", true), "/no-existe").contains("no se tocó")
+        assert motivo_papelera(foto("misma foto", false), "/buena").contains("otra persona")
+        assert !std.sys.Fs.exists("/papelera")?
+        assert motivo_papelera(foto("misma foto", true), "/buena") == "enviado"
+        assert std.sys.Fs.read_text("/papelera")?.ends_with("/files/abc")
+    }
+}

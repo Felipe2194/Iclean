@@ -1,0 +1,51 @@
+namespace iclean.indice_tests
+
+test "la misma foto llegando de otro origen ya existe" {
+    let ix = iclean.indice.vacio()
+    ix.poner("D:/B/iCloud/Fotos/a.jpg", "ABCD", 10, 1)
+    assert ix.candidatas("abcd", 10) == ["D:/B/iCloud/Fotos/a.jpg"]
+    assert ix.candidatas("abcd", 11).is_empty()
+    assert ix.candidatas("0000", 10).is_empty()
+}
+
+test "un archivo que cambia deja de responder por su contenido viejo" {
+    let ix = iclean.indice.vacio()
+    ix.poner("a", "h1", 5, 1)
+    ix.poner("a", "h2", 5, 2)
+    assert ix.candidatas("h1", 5).is_empty()
+    assert ix.candidatas("h2", 5).len() == 1
+    assert ix.len() == 1
+}
+
+test "si falta una copia queda la otra como candidata" {
+    let ix = iclean.indice.vacio()
+    ix.poner("a", "h", 7, 1)
+    ix.poner("b", "h", 7, 1)
+    assert ix.repetidos() == iclean.indice.Repetidos { archivos: 1, bytes: 7 }
+    ix.quitar("a")
+    assert ix.candidatas("h", 7) == ["b"]
+    assert ix.repetidos() == iclean.indice.Repetidos { archivos: 0, bytes: 0 }
+}
+
+test "solo se vuelve a leer lo que cambio" {
+    let ix = iclean.indice.vacio()
+    ix.poner("a", "h", 7, 100)
+    assert !ix.hay_que_leer("a", 7, 100)
+    assert ix.hay_que_leer("a", 8, 100)
+    assert ix.hay_que_leer("a", 7, 101)
+    assert ix.hay_que_leer("b", 7, 100)
+}
+
+test "lee el index.json de la version en Rust y lo devuelve igual" {
+    let viejo = "{\"files\":{\"D:\\\\Fotos\\\\a.jpg\":{\"md5\":\"aa\",\"size\":3,\"mtime\":9}}}"
+    let ix = iclean.indice.leer(viejo)?
+    assert ix.candidatas("aa", 3) == ["D:\\Fotos\\a.jpg"]
+    let otra = iclean.indice.leer(ix.escribir())?
+    assert otra.len() == 1
+    assert !otra.hay_que_leer("D:\\Fotos\\a.jpg", 3, 9)
+}
+
+test "un indice roto falla en vez de parecer vacio" {
+    let fallo = try { let _ = iclean.indice.leer("{\"files\":")?; false } catch { std.json.Bad { .. } => true }
+    assert fallo
+}

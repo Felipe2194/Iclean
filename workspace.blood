@@ -1,0 +1,5 @@
+/// El motor va en `nucleo` y la línea de órdenes en `ordenes`; la ventana, que es la única que usa código
+/// nativo de la interfaz, va aparte en `ventana`.
+Workspace {
+    members: ["nucleo", "ordenes", "ventana"]
+}

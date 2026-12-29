@@ -1,0 +1,59 @@
+namespace iclean.ventana
+
+/// Dónde deja el resultado el proceso que busca.
+priv fn salida() -> str needs { std.sys.Env } {
+    let base = std.sys.Env.var("TEMP") ?? "."
+    iclean.disco.unir(base, "iclean-duplicados.json")
+}
+
+/// Lanza `iclean.exe`, que está al lado de la ventana, y no lo espera.
+priv fn lanzar(carpeta: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let yo = std.sys.Process.self_path()?
+    let dir = std.path.parent_in(.Windows, yo) ?? "."
+    let destino = salida()
+    if std.sys.Fs.exists(destino)? { std.sys.Fs.remove(destino)? }
+    let cmd = std.sys.command(iclean.disco.unir(dir, "iclean.exe"))
+    cmd.args = ["duplicados", carpeta.clone(), destino]
+    let hijo = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })?
+    match move (move hijo).detach() {
+        .Ok(_) => ()
+        .Err(e) => {
+            let std.sys.IoDetachError { child, error } = move e
+            (move child).abort()
+            fail error
+        }
+    }
+}
+
+priv fn atender(mut s: iclean.ventana.Estado, move m: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match m {
+        .Buscar => {
+            if (try lanzar(s.carpeta)) is .Ok(_) {
+                s.fase = .Buscando
+                cmds.after(std.time.millis(150), .Mirar)
+            } else {
+                s.fase = .Fallo { motivo: "no se pudo iniciar iclean.exe" }
+            }
+        }
+        .Mirar => {
+            let texto: Option<str> = try std.sys.Fs.read_text(salida())
+            match texto {
+                .Some(t) => {
+                    s.fase = match try std.json.decode<iclean.informe.Informe>(t) {
+                        .Ok(informe) => .Lista { informe }
+                        .Err(_) => .Fallo { motivo: "el resultado no se entiende" }
+                    }
+                }
+                .None => cmds.after(std.time.millis(150), .Mirar)
+            }
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let carpeta = std.os.args().get_cloned(0) ?? "D:\\Biblioteca"
+    let estado = iclean.ventana.Estado { carpeta }
+    provide { ui.WindowHost } {
+        ui.app.run("Iclean", 1080.0, 720.0, move estado, dibujar, { mut s, move m, mut cmds => atender(mut s, move m, mut cmds) })
+    }
+}

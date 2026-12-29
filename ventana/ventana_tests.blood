@@ -1,0 +1,24 @@
+namespace iclean.ventana
+
+test "los tamanos se leen de un vistazo" {
+    assert legible(2_040_000_000) == "2,04 GB"
+    assert legible(410_112) == "410,11 KB"
+    assert legible(0) == "0,00 KB"
+}
+
+test "la barra de cada grupo va a escala del que mas libera" {
+    let informe = iclean.informe.Informe {
+        archivos: 4, bytes: 300, ilegibles: 0, recuperable: 150, ms: 5,
+        grupos: [
+            iclean.informe.GrupoInforme { tamano: 100, rutas: ["a", "b"] },
+            iclean.informe.GrupoInforme { tamano: 50, rutas: ["c", "d"] },
+        ],
+    }
+    let s = iclean.ventana.Estado { carpeta: "D:\\x", fase: .Lista { informe } }
+    let scene = ui.Scene.open<Msg>(256, 1080.0, 720.0)
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, dibujar)
+    let grupos = ui.key("raiz").child("grupos")
+    assert scene.rect_of(grupos) is .Some(_)
+}

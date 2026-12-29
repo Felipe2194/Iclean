@@ -1,0 +1,32 @@
+namespace iclean.md5_tests
+
+priv fn de(t: str) -> str {
+    let s = iclean.md5.nueva()
+    s.agregar(t)
+    (move s).terminar()
+}
+
+test "vectores del RFC 1321" {
+    assert de("") == "d41d8cd98f00b204e9800998ecf8427e"
+    assert de("abc") == "900150983cd24fb0d6963f7d28e17f72"
+    assert de("message digest") == "f96b697d7cb7938d525a2f31aaf161d0"
+}
+
+test "partido en trozos da lo mismo que std.crypto.md5 de una vez" {
+    for largo in 0..200 {
+        let datos: Vec<u8> = []
+        for i in 0..largo { datos.push(((i * 31 + largo) % 256).to_u8()) }
+        let esperado = std.enc.hex_str(std.crypto.md5(datos))
+        for paso in 1..=3 {
+            let trozo = paso * 23
+            let s = iclean.md5.nueva()
+            let i: u64 = 0
+            while i < largo {
+                let fin = if i + trozo < largo { i + trozo } else { largo }
+                s.agregar(datos.view_of()[i..fin])
+                i = fin
+            }
+            assert (move s).terminar() == esperado
+        }
+    }
+}

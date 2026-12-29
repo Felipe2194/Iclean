@@ -1,0 +1,42 @@
+﻿[
+    {
+        "programa":  "Iclean (Blood)",
+        "ms":  228,
+        "min":  218,
+        "max":  348,
+        "cpu":  688,
+        "ram_mb":  7.9,
+        "exe_mb":  0.75,
+        "cod":  0
+    },
+    {
+        "programa":  "Iclean anterior (Rust)",
+        "ms":  358,
+        "min":  350,
+        "max":  373,
+        "cpu":  1188,
+        "ram_mb":  8.8,
+        "exe_mb":  0.39,
+        "cod":  0
+    },
+    {
+        "programa":  "fclones 0.35.0",
+        "ms":  481,
+        "min":  460,
+        "max":  535,
+        "cpu":  969,
+        "ram_mb":  12.8,
+        "exe_mb":  4.61,
+        "cod":  0
+    },
+    {
+        "programa":  "Czkawka 12.0.2",
+        "ms":  334,
+        "min":  308,
+        "max":  350,
+        "cpu":  844,
+        "ram_mb":  22.3,
+        "exe_mb":  46.42,
+        "cod":  11
+    }
+]

@@ -1,0 +1,8 @@
+/// El motor de Iclean: huellas, índice, duplicados y Drive. No decide permisos ni imprime nada.
+Package {
+    name: "iclean"
+    version: "0.2.0"
+    src: "."
+    caps: [.Fs, .Process, .Scheduler, .Clock]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

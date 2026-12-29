@@ -1,0 +1,59 @@
+namespace iclean.drive_tests
+
+priv fn f(id: str, md5: Option<str>, tamano: str, mio: bool = true) -> iclean.drive.Archivo {
+    iclean.drive.Archivo {
+        id: id.clone(), name: id.clone(), mime_type: "x", size: .Some(tamano.clone()), md5_checksum: md5.clone(),
+        modified_time: .None, thumbnail_link: .None, owned_by_me: .Some(mio),
+    }
+}
+
+test "PKCE da el ejemplo del RFC 7636" {
+    assert iclean.drive.reto("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+}
+
+priv fn motivo(linea: str, estado: str) -> str {
+    try { let _ = iclean.drive.codigo_de(linea, estado)?; "aceptado" } catch { iclean.drive.RespuestaMala { motivo } => motivo }
+}
+
+test "lee el codigo que devuelve el navegador" {
+    assert iclean.drive.codigo_de("GET /?code=4%2F0abc&state=xyz HTTP/1.1", "xyz")? == "4/0abc"
+}
+
+test "rechaza una respuesta ajena, vacia o denegada" {
+    assert motivo("GET /?code=4%2F0abc&state=otro HTTP/1.1", "xyz").contains("no corresponde")
+    assert motivo("GET /?code=4%2F0abc HTTP/1.1", "xyz").contains("no corresponde")
+    assert motivo("GET /favicon.ico HTTP/1.1", "xyz").contains("no corresponde")
+    assert motivo("", "").contains("no corresponde")
+    assert motivo("GET /?error=access_denied&state=xyz HTTP/1.1", "xyz").contains("access_denied")
+    assert motivo("GET /?state=xyz HTTP/1.1", "xyz").contains("ningún código")
+}
+
+test "elige el formato de los documentos de Google" {
+    assert iclean.drive.formato("application/vnd.google-apps.document") == .Some(.Docx)
+    assert iclean.drive.formato("application/vnd.google-apps.spreadsheet") == .Some(.Xlsx)
+    assert iclean.drive.formato("application/vnd.google-apps.form") is .None
+    assert iclean.drive.formato("image/jpeg") is .None
+}
+
+test "agrupa duplicados por md5 y deja fuera lo que es de otros" {
+    let r = iclean.drive.resumir([
+        f("a", .Some("h1"), "100"), f("b", .Some("h1"), "100"), f("c", .Some("h2"), "50"), f("d", .None, "0"),
+        f("e", .Some("h2"), "50", false),
+    ])
+    assert r.total == 5 && r.bytes == 300 && r.nativos == 1
+    assert r.grupos.len() == 1 && r.recuperable == 100
+    assert r.mas_grandes[0].bytes() == 100
+}
+
+test "lee una pagina de Drive tal como llega" {
+    let p = iclean.drive.leer_pagina("{\"nextPageToken\":\"t2\",\"otro\":1,\"files\":[{\"id\":\"1\",\"name\":\"ñ.jpg\",\"mimeType\":\"image/jpeg\",\"size\":\"42\",\"md5Checksum\":\"aa\",\"ownedByMe\":false},{\"id\":\"2\",\"name\":\"Doc\",\"mimeType\":\"application/vnd.google-apps.document\"}]}")?
+    assert p.next_page_token == .Some("t2")
+    assert p.files[0].bytes() == 42 && !p.files[0].es_mio()
+    assert p.files[1].bytes() == 0 && p.files[1].md5_checksum is .None
+}
+
+test "las direcciones escapan lo que reciben" {
+    let u = iclean.drive.url_listar(.Some("a b&c"))
+    assert u.contains("trashed%3Dfalse%20and%20mimeType") && u.ends_with("&pageToken=a%20b%26c")
+    assert iclean.drive.url_descarga("../x?y") == "https://www.googleapis.com/drive/v3/files/..%2Fx%3Fy?alt=media"
+}

@@ -1,0 +1,53 @@
+namespace iclean.plan_tests
+
+priv fn pieza(lugar: u64, move nombre: str, tamano: u64, move md5: Option<str>, cerca: bool) -> iclean.plan.Pieza {
+    iclean.plan.Pieza { lugar, clave: "${lugar}/${nombre}", nombre, tamano, mtime: 0, md5, cerca }
+}
+
+test "la misma foto en Drive y en el disco se copia una vez y desde el disco" {
+    let p = iclean.plan.planear([pieza(0, "a.jpg", 10, .Some("AB"), false), pieza(1, "b.jpg", 10, .Some("ab"), true)], [])
+    assert p.copiar.len() == 1 && p.repetidas == 1 && p.bytes == 10
+    assert p.copiar[0].desde.lugar == 1
+}
+
+test "lo que el destino ya tiene no se vuelve a copiar aunque cambie de nombre" {
+    let p = iclean.plan.planear([pieza(0, "a.jpg", 10, .Some("ab"), true)], [pieza(9, "otro.jpg", 10, .Some("ab"), true)])
+    assert p.copiar.is_empty() && p.ya_estan == 1
+}
+
+test "dos fotos distintas con el mismo nombre se guardan las dos" {
+    let p = iclean.plan.planear([pieza(0, "IMG_1.jpg", 10, .Some("aa"), true), pieza(1, "img_1.JPG", 10, .Some("bb"), true)], [])
+    assert p.copiar.len() == 2
+    assert p.copiar[0].nombre == "IMG_1.jpg" && p.copiar[1].nombre == "img_1 (2).JPG"
+}
+
+test "sin huella nunca se da por repetida" {
+    let p = iclean.plan.planear([pieza(0, "a.jpg", 10, .None, true), pieza(1, "b.jpg", 10, .None, false)], [pieza(9, "c.jpg", 10, .None, true)])
+    assert p.copiar.len() == 2 && p.ya_estan == 0 && p.repetidas == 0
+}
+
+test "solo se averigua la huella de las que empatan en tamano" {
+    let o = [pieza(0, "unica.jpg", 5, .None, true), pieza(0, "a.jpg", 10, .None, true), pieza(1, "b.jpg", 10, .Some("ab"), false)]
+    let d = [pieza(9, "vieja.jpg", 77, .None, true), pieza(9, "x.jpg", 10, .None, true)]
+    let f = iclean.plan.averiguar(o, d)
+    assert f.len() == 2 && f[0].nombre == "a.jpg" && f[1].nombre == "x.jpg"
+}
+
+test "cuatro lugares que se pisan entre si van a una carpeta nueva sin repetir" {
+    // 0: disco, 1: disco externo, 2: Drive, 3: otra carpeta. La foto "aa" está en las cuatro.
+    let o = [
+        pieza(2, "playa.jpg", 10, .Some("aa"), false), pieza(2, "solo-drive.jpg", 11, .Some("dd"), false),
+        pieza(0, "playa.jpg", 10, .Some("aa"), true), pieza(0, "perro.jpg", 12, .Some("bb"), true),
+        pieza(1, "copia de playa.jpg", 10, .Some("aa"), true), pieza(1, "perro (1).jpg", 12, .Some("bb"), true),
+        pieza(3, "playa vieja.jpg", 10, .Some("aa"), true), pieza(3, "gato.jpg", 13, .None, true),
+    ]
+    let p = iclean.plan.planear(o, [])
+    assert p.copiar.len() == 4 && p.repetidas == 4 && p.bytes == 46
+    let bajadas: u64 = 0
+    for c in p.copiar { if !c.desde.cerca { bajadas += 1 } }
+    assert bajadas == 1
+    // Una segunda vez, con todo ya en su lugar, no queda nada por copiar salvo lo que no tiene huella.
+    let d: Vec<iclean.plan.Pieza> = []
+    for c in p.copiar { d.push(c.desde.clone()) }
+    assert iclean.plan.planear(o, d).copiar.len() == 1
+}

@@ -1,0 +1,74 @@
+/// La configuración que se le pasa a `curl.exe` por su entrada estándar (`-K -`). Los tokens y
+/// los secretos viajan por ahí y nunca en la línea de órdenes, que cualquier programa puede ver.
+namespace iclean.curl
+
+/// Lo que se manda y dónde queda la respuesta.
+pub enum Cuerpo {
+    Nada
+    Formulario { campos: Vec<(str, str)> }
+    Json { texto: str }
+}
+
+pub struct Pedido {
+    pub metodo: str = "GET"
+    pub url: str
+    pub token: str = ""
+    pub cuerpo: iclean.curl.Cuerpo = .Nada
+    /// Carpeta desde la que trabaja curl. Va aparte de `destino` porque curl lee su configuración
+    /// en la codificación del sistema y una ruta con acentos le llegaría rota.
+    pub carpeta: str = ""
+    /// Archivo, dentro de `carpeta`, donde se escribe la respuesta; vacío la devuelve como texto.
+    pub destino: str = ""
+    pub segundos: u64 = 120
+}
+
+pub struct PedidoInvalido {}
+
+/// `texto` entre comillas para un archivo de configuración de curl. Un salto de línea podría
+/// colar otra opción, así que un valor con caracteres de control se rechaza.
+priv fn citar(texto: str) -> str fails { iclean.curl.PedidoInvalido } {
+    for i in 0..texto.len() {
+        if texto.byte(i) < 32 { fail iclean.curl.PedidoInvalido {} }
+    }
+    let t = texto.replace("\\", "\\\\").replace("\"", "\\\"")
+    "\"${t}\""
+}
+
+priv fn linea(mut out: str, opcion: str, valor: str) fails { iclean.curl.PedidoInvalido } {
+    out.push(opcion)
+    out.push(" = ")
+    out.push(citar(valor)?)
+    out.push("\n")
+}
+
+/// El texto de configuración de `p`. Solo acepta `https://`, también al seguir una redirección.
+pub fn configurar(p: iclean.curl.Pedido) -> str fails { iclean.curl.PedidoInvalido } {
+    if !p.url.starts_with("https://") { fail iclean.curl.PedidoInvalido {} }
+    let out = "silent\nshow-error\nlocation\ntlsv1.2\n"
+    linea(mut out, "proto", "=https")?
+    linea(mut out, "proto-redir", "=https")?
+    linea(mut out, "connect-timeout", "20")?
+    linea(mut out, "speed-limit", "1")?
+    linea(mut out, "speed-time", "60")?
+    if p.segundos > 0 { linea(mut out, "max-time", "${p.segundos}")? }
+    linea(mut out, "write-out", "%{stderr}%{http_code}")?
+    linea(mut out, "url", p.url)?
+    if p.metodo != "GET" { linea(mut out, "request", p.metodo)? }
+    if !p.token.is_empty() { linea(mut out, "header", "Authorization: Bearer ${p.token}")? }
+    if !p.destino.is_empty() { linea(mut out, "output", p.destino)? }
+    match p.cuerpo {
+        .Nada => ()
+        .Formulario { campos } => {
+            for c in campos {
+                let par = "${c.0}="
+                std.url.encode_component(mut par, c.1)
+                linea(mut out, "data", par)?
+            }
+        }
+        .Json { texto } => {
+            linea(mut out, "header", "Content-Type: application/json")?
+            linea(mut out, "data-raw", texto)?
+        }
+    }
+    out
+}

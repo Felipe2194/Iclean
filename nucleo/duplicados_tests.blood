@@ -1,0 +1,27 @@
+namespace iclean.duplicados_tests
+
+priv fn a(ruta: str, tamano: u64) -> iclean.duplicados.Archivo {
+    iclean.duplicados.Archivo { ruta: ruta.clone(), tamano }
+}
+
+test "encuentra solo los duplicados exactos" {
+    let todos = [a("a.txt", 10), a("b.txt", 10), a("c.txt", 11), a("d.txt", 10), a("vacio1", 0), a("vacio2", 0)]
+    let c = iclean.duplicados.candidatos(todos)
+    assert c.len() == 3
+    let g = iclean.duplicados.agrupar(c, [.Some("x"), .Some("x"), .Some("y")])
+    assert g.len() == 1
+    assert g[0].rutas == ["a.txt", "b.txt"]
+    assert iclean.duplicados.recuperable(g) == 10
+}
+
+test "un archivo que no se pudo leer nunca cuenta como copia" {
+    let c = [a("a", 5), a("b", 5)]
+    assert iclean.duplicados.agrupar(c, [.Some("x"), .None]).is_empty()
+    assert iclean.duplicados.agrupar(c, [.None, .None]).is_empty()
+}
+
+test "primero el grupo que mas libera" {
+    let c = [a("a", 5), a("b", 5), a("c", 90), a("d", 90)]
+    let g = iclean.duplicados.agrupar(c, [.Some("x"), .Some("x"), .Some("y"), .Some("y")])
+    assert g[0].tamano == 90 && g[1].tamano == 5
+}

@@ -1,0 +1,208 @@
+/// Lo que Iclean sabe de Google Drive sin hablar con él: cómo se piden las cosas, cómo se leen
+/// las respuestas y qué hacer con ellas. La conexión vive en `iclean.red`.
+namespace iclean.drive
+
+pub const PERMISO: str = "https://www.googleapis.com/auth/drive"
+pub const API: str = "https://www.googleapis.com/drive/v3"
+
+priv const CAMPOS: str = "nextPageToken,files(id,name,mimeType,size,md5Checksum,modifiedTime,thumbnailLink,ownedByMe)"
+priv const CONSULTA: str = "trashed=false and mimeType!='application/vnd.google-apps.folder'"
+
+@derive(std.Json, Eq)
+@std.Json(rename_all: "camelCase")
+pub struct Archivo {
+    pub id: str
+    pub name: str
+    pub mime_type: str
+    pub size: Option<str>
+    pub md5_checksum: Option<str>
+    pub modified_time: Option<str>
+    pub thumbnail_link: Option<str>
+    pub owned_by_me: Option<bool>
+}
+
+/// Drive manda el tamaño como texto; los documentos nativos no traen ninguno.
+pub fn Archivo.bytes(a: iclean.drive.Archivo) -> u64 {
+    match a.size {
+        .Some(t) => std.num.parse_u64(t) ?? 0
+        .None => 0
+    }
+}
+
+/// Si el archivo es de otra persona, Iclean nunca lo manda a la papelera.
+pub fn Archivo.es_mio(a: iclean.drive.Archivo) -> bool { a.owned_by_me ?? true }
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+pub struct Pagina {
+    pub files: Vec<iclean.drive.Archivo> = []
+    pub next_page_token: Option<str>
+}
+
+pub fn leer_pagina(texto: str) -> iclean.drive.Pagina fails { std.json.Bad } {
+    std.json.decode<iclean.drive.Pagina>(texto)?
+}
+
+pub struct Grupo {
+    pub md5: str
+    pub tamano: u64
+    pub archivos: Vec<iclean.drive.Archivo>
+}
+
+pub fn Grupo.recuperable(g: iclean.drive.Grupo) -> u64 {
+    if g.archivos.is_empty() { 0 } else { g.tamano * (g.archivos.len() - 1) }
+}
+
+pub struct Resumen {
+    pub total: u64
+    pub bytes: u64
+    pub grupos: Vec<iclean.drive.Grupo>
+    pub recuperable: u64
+    /// Documentos de Google: no tienen tamaño ni huella.
+    pub nativos: u64
+    pub mas_grandes: Vec<iclean.drive.Archivo>
+}
+
+/// Resume Drive entero: duplicados propios por MD5 y los 100 archivos más pesados.
+pub fn resumir(todos: [iclean.drive.Archivo]) -> iclean.drive.Resumen {
+    let bytes: u64 = 0
+    let nativos: u64 = 0
+    let lugar: Map<str, u64> = Map.new()
+    let armados: Vec<iclean.drive.Grupo> = []
+    let orden: Vec<iclean.drive.Archivo> = []
+    for a in todos {
+        bytes += a.bytes()
+        orden.push(a.clone())
+        match a.md5_checksum {
+            .None => { nativos += 1 }
+            .Some(h) => {
+                if a.es_mio() {
+                    match lugar.lookup(h) {
+                        .Some(j) => armados[j].archivos.push(a.clone())
+                        .None => {
+                            lugar.insert(h.clone(), armados.len())
+                            armados.push(iclean.drive.Grupo { md5: h.clone(), tamano: a.bytes(), archivos: [a.clone()] })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let grupos: Vec<iclean.drive.Grupo> = []
+    let recuperable: u64 = 0
+    for g in armados {
+        if g.archivos.len() > 1 {
+            recuperable += g.recuperable()
+            grupos.push(g.clone())
+        }
+    }
+    grupos.sort_by { a, b => b.recuperable().cmp(a.recuperable()) }
+    orden.sort_by { a, b => b.bytes().cmp(a.bytes()) }
+    let mas_grandes: Vec<iclean.drive.Archivo> = []
+    for i in 0..std.num.min(orden.len(), 100) { mas_grandes.push(orden[i].clone()) }
+    iclean.drive.Resumen { total: todos.len(), bytes, grupos, recuperable, nativos, mas_grandes }
+}
+
+/// A qué formato se exporta un documento de Google.
+@derive(Eq, Show, Copy)
+pub enum Formato { Docx, Xlsx, Pptx, Pdf }
+
+/// `.None` si Drive no deja exportarlo: formularios, sitios, mapas o accesos directos.
+pub fn formato(mime: str) -> Option<iclean.drive.Formato> {
+    match mime {
+        "application/vnd.google-apps.document" => .Some(.Docx)
+        "application/vnd.google-apps.spreadsheet" => .Some(.Xlsx)
+        "application/vnd.google-apps.presentation" => .Some(.Pptx)
+        "application/vnd.google-apps.drawing" => .Some(.Pdf)
+        _ => .None
+    }
+}
+
+pub fn Formato.extension(f: iclean.drive.Formato) -> str {
+    match f { .Docx => "docx", .Xlsx => "xlsx", .Pptx => "pptx", .Pdf => "pdf" }
+}
+
+pub fn Formato.mime(f: iclean.drive.Formato) -> str {
+    match f {
+        .Docx => "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        .Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        .Pptx => "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        .Pdf => "application/pdf"
+    }
+}
+
+// ---------- direcciones ----------
+
+priv fn parametro(mut url: str, clave: str, valor: str, primero: bool = false) {
+    url.push(if primero { "?" } else { "&" })
+    url.push(clave)
+    url.push("=")
+    std.url.encode_component(mut url, valor)
+}
+
+pub fn url_listar(pagina: Option<str>) -> str {
+    let u = "${API}/files"
+    parametro(mut u, "q", CONSULTA, true)
+    parametro(mut u, "pageSize", "1000")
+    parametro(mut u, "fields", CAMPOS)
+    if pagina is .Some(p) { parametro(mut u, "pageToken", p) }
+    u
+}
+
+pub fn url_archivo(id: str) -> str {
+    let u = "${API}/files/"
+    std.url.encode_component(mut u, id)
+    u
+}
+
+pub fn url_descarga(id: str) -> str {
+    let u = url_archivo(id)
+    u.push("?alt=media")
+    u
+}
+
+pub fn url_exportar(id: str, f: iclean.drive.Formato) -> str {
+    let u = url_archivo(id)
+    u.push("/export")
+    parametro(mut u, "mimeType", f.mime(), true)
+    u
+}
+
+// ---------- inicio de sesión (OAuth con PKCE) ----------
+
+/// El reto PKCE (S256) de `verificador`.
+pub fn reto(verificador: str) -> str {
+    std.enc.base64_str(std.crypto.sha256(verificador), std.enc.Base64.UrlNoPad)
+}
+
+pub fn url_permiso(auth_uri: str, cliente: str, vuelta: str, reto_s256: str, estado: str) -> str {
+    let u = auth_uri.clone()
+    parametro(mut u, "client_id", cliente, true)
+    parametro(mut u, "redirect_uri", vuelta)
+    parametro(mut u, "response_type", "code")
+    parametro(mut u, "scope", PERMISO)
+    parametro(mut u, "code_challenge", reto_s256)
+    parametro(mut u, "code_challenge_method", "S256")
+    parametro(mut u, "access_type", "offline")
+    parametro(mut u, "prompt", "consent")
+    parametro(mut u, "state", estado)
+    u
+}
+
+pub struct RespuestaMala { pub motivo: str }
+
+/// Saca el código de la primera línea que manda el navegador (`GET /?code=..&state=.. HTTP/1.1`).
+/// Falla si Google rechazó el acceso o si `state` no es el que enviamos: esa respuesta no es nuestra.
+pub fn codigo_de(linea: str, estado: str) -> str fails { iclean.drive.RespuestaMala } {
+    let partes = linea.split(" ")
+    let destino = partes.get_cloned(1) ?? ""
+    let trozos = destino.split("?")
+    let q = trozos.get_cloned(1) ?? ""
+    let recibido = std.url.query_param(q, "state") ?? ""
+    if recibido.is_empty() || recibido != estado { fail iclean.drive.RespuestaMala { motivo: "la respuesta no corresponde a este inicio de sesión" } }
+    let rechazo = std.url.query_param(q, "error") ?? ""
+    if !rechazo.is_empty() { fail iclean.drive.RespuestaMala { motivo: "Google rechazó el acceso: ${rechazo}" } }
+    let codigo = std.url.query_param(q, "code") ?? ""
+    if codigo.is_empty() { fail iclean.drive.RespuestaMala { motivo: "Google no devolvió ningún código" } }
+    codigo
+}

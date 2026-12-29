@@ -1,0 +1,8 @@
+/// `iclean.exe`: la línea de órdenes.
+Package {
+    name: "iclean.ordenes"
+    src: "."
+    entry: "iclean.ordenes.main"
+    caps: [.Fs, .Stdio, .Env, .Clock, .Scheduler, .Process]
+    deps: [Dep { name: "iclean", caps: [.Fs, .Process, .Scheduler, .Clock] }]
+}

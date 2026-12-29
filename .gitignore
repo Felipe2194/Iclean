@@ -28,3 +28,6 @@ secrets/
 client_secret*.json
 drive_token.json
 .env
+
+# Compilado
+listo/

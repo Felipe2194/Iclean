@@ -1,0 +1,14 @@
+/// La ventana de Iclean, dibujada en la GPU por `ui`: sin Electron y sin navegador adentro.
+Package {
+    name: "iclean.ventana"
+    src: "."
+    entry: "iclean.ventana.main"
+    caps: [.Fs, .Env, .Process, .Clock, .Scheduler]
+    deps: [
+        Dep { name: "iclean", caps: [.Fs, .Process, .Scheduler, .Clock] },
+        Dep { name: "motion", source: .Blood },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+        Dep { name: "ui.tokens", source: .Blood },
+    ]
+}

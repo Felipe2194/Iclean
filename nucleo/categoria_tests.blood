@@ -1,0 +1,21 @@
+namespace iclean.categoria_tests
+
+test "clasifica por extension" {
+    assert iclean.categoria.de("IMG_1.HEIC") == "Fotos"
+    assert iclean.categoria.de("a.MOV") == "Videos"
+    assert iclean.categoria.de("x.pdf") == "Documentos"
+    assert iclean.categoria.de("zzz.bin") == "Otros"
+    assert iclean.categoria.de("sin_extension") == "Otros"
+    assert iclean.categoria.de("carpeta.jpg/archivo") == "Otros"
+}
+
+test "limpia los nombres que Windows rechaza y respeta los acentos" {
+    assert iclean.categoria.nombre_seguro("a:b/c?.jpg") == "a_b_c_.jpg"
+    assert iclean.categoria.nombre_seguro("cumpleaños ñandú.jpg") == "cumpleaños ñandú.jpg"
+}
+
+test "ignora descargas a medias y archivos de sistema" {
+    assert iclean.categoria.se_ignora("1AbC.iclean-part")
+    assert iclean.categoria.se_ignora("Desktop.ini")
+    assert !iclean.categoria.se_ignora("foto.jpg")
+}
